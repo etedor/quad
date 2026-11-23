@@ -1457,6 +1457,52 @@ class TestOutsideChannels:
         assert "zed" not in second.quad_state.channels
 
 
+class TestDroppedPastRules:
+    """A configured channel its rules reject plays while it holds a tile by a drop."""
+
+    @pytest.fixture
+    def config_path(self, tmp_path: Path) -> Path:
+        path = tmp_path / "config.yaml"
+        write_config(
+            path,
+            priorities={100: [{"urls": list(CONFIGURED), "rulesets": ["clean"]}]},
+            rulesets=[{"name": "clean", "filters": {"block_titles": ["(?i).*#ad.*"]}}],
+        )
+        return path
+
+    async def test_a_drop_seats_it_until_the_hold_ends(self, make_daemon, twitch):
+        twitch.go_live("e", title="sponsored #ad")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            assert "e" not in daemon.quad_state.channels
+            await daemon.place("e", 1)
+            await settle()
+            assert daemon.quad_state.channels[1] == "e"
+            await loops.refresh()
+            assert daemon.quad_state.channels[1] == "e"
+            assert {c.channel: c for c in daemon.snapshot().channels}["e"].live
+
+            await daemon.unpin(1)
+            await settle()
+            await loops.refresh()
+            assert "e" not in daemon.quad_state.channels
+
+    async def test_a_drop_during_a_refresh_survives_it(self, make_daemon, twitch):
+        twitch.go_live("e", title="sponsored #ad")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            twitch.gate, twitch.held = asyncio.Event(), {"a"}
+            refresh = asyncio.create_task(loops.refresh())
+            await settle()
+            await daemon.place("e", 1)
+            await settle()
+            twitch.gate.set()
+            await refresh
+            assert daemon.quad_state.channels[1] == "e"
+
+
 class TestSoftHolds:
     async def test_a_soft_hold_that_loses_ends_and_forgets_the_replaced(
         self, make_daemon, config_path, twitch, state_file

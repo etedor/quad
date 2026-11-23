@@ -306,12 +306,12 @@ class Daemon:
             self.quadstream_client = None
         if not self.one_shot:
             self._start_viewer_counts(config)
-        looked_up = self.overrides.extras
-        self.processor.extras = looked_up
+        looked_up, held = self.overrides.extras, _dropped(self.overrides)
+        self.processor.extras, self.processor.held = looked_up, held
         candidates = await self.processor.process_stream_groups()
-        # a channel placed from Explore while these lookups ran is not among them: the lookup
-        # it got at its placement stands until the next refresh, or it would read as offline
-        late = self.overrides.extras - looked_up
+        # a channel placed while these lookups ran is not among them, or not past its
+        # rules: its placement's pooling stands until the next refresh
+        late = (self.overrides.extras - looked_up) | (_dropped(self.overrides) - held)
         self.channel_statuses = [
             *(s for s in self.processor.statuses() if s.channel not in late),
             *(s for s in self.channel_statuses if s.channel in late),
@@ -436,6 +436,9 @@ class Daemon:
         configured = self._configured()
         if channel not in configured and channel not in self.overrides.extras:
             await self._look_up_outside(channel)
+        elif channel in configured:
+            # a drop overrides the channel's rules, which may have kept it out of the pool
+            self._pool_past_rules(channel)
         # reversed: the pool is best first, and a channel's first entry is the one that counts
         priorities = {c.stream.channel: c.priority for c in reversed(self._pool)}
         self._apply(
@@ -472,6 +475,28 @@ class Daemon:
     async def lock(self, slot: int, soft: bool) -> None:
         """Make the tile's hold soft or hard; a tile with no hold gets one for its channel."""
         self._apply(*actions.lock(self.overrides, self.quad_state, slot, soft))
+
+    def _pool_past_rules(self, channel: str) -> None:
+        """Pool a rejected channel now: the next refresh would come too late for the drop.
+
+        Its last lookup stands in for one until the refresh, when the processor passes
+        it for as long as it is held.
+        """
+        row = next((s for s in self.channel_statuses if s.channel == channel), None)
+        if row is None or row.state is not ChannelState.REJECTED or row.stream is None:
+            return
+        if not row.stream.has_video:
+            return
+        priority = max(row.priorities, default=EXTRA_PRIORITY)
+        self._pool = sorted(
+            [*self._pool, PrioritizedStream(row.stream, priority, 0.0)],
+            key=lambda c: (c.priority, c.tiebreaker),
+            reverse=True,
+        )
+        live = ChannelStatus(
+            channel, ChannelState.LIVE, row.priorities, stream=row.stream, priority=priority
+        )
+        self.channel_statuses = [live if s is row else s for s in self.channel_statuses]
 
     async def _look_up_outside(self, channel: str) -> None:
         """Check a channel outside the config is live with video, and pool it at once."""
@@ -545,6 +570,7 @@ class Daemon:
         self.overrides = overrides
         if self.processor is not None:
             self.processor.extras = overrides.extras
+            self.processor.held = _dropped(overrides)
 
     def _save_state(self) -> None:
         self.state_store.save(self.overrides, self.quad_state)
@@ -599,6 +625,11 @@ def configured_channels(config: Config) -> set[str]:
         for group in groups
         for url in group.urls
     }
+
+
+def _dropped(overrides: Overrides) -> frozenset[str]:
+    """Holders of hard holds: the operator dropped them, so they skip their rules."""
+    return frozenset(h.holder for h in overrides.holds.values() if not h.soft)
 
 
 async def run_daemon(

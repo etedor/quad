@@ -73,6 +73,8 @@ class StreamProcessor:
         self._accepted: dict[str, int] = {}
         # channels added beside the config, looked up with no filters
         self.extras: frozenset[str] = frozenset()
+        # configured channels the operator dropped on a tile: they pass their rules
+        self.held: frozenset[str] = frozenset()
 
     def close(self) -> None:
         """Release the lookup threads; a lookup still running finishes on its own."""
@@ -163,6 +165,15 @@ class StreamProcessor:
         entries += [
             (EXTRA_PRIORITY, f"https://twitch.tv/{channel}", [])
             for channel in sorted(self.extras - configured)
+        ]
+        # evaluated last, so a channel that passes a configured entry keeps that one
+        entries += [
+            (
+                max(p for p, url, _ in entries if channel_login(url) == channel),
+                f"https://twitch.tv/{channel}",
+                [],
+            )
+            for channel in sorted(self.held & configured)
         ]
         for _, url, _ in entries:
             self._start_lookup(url)

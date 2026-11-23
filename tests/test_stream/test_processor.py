@@ -432,6 +432,28 @@ class TestProcessStreamGroups:
         assert not processor.lookup_failed("foo")
 
     @pytest.mark.asyncio
+    async def test_a_held_channel_plays_despite_its_rules(self, mock_fetcher):
+        """A channel the operator dropped on a tile passes at its best priority."""
+        mock_fetcher.fetch_stream_info.return_value = make_stream("Foo", "Y")
+        config = make_config(
+            priorities={
+                100: [StreamGroup(urls=["foo"], rulesets=["no-y"])],
+                50: [StreamGroup(urls=["foo"], rulesets=["no-y"])],
+            },
+            rulesets=[Ruleset(name="no-y", filters=Filters(block_categories=["^Y$"]))],
+        )
+        processor = StreamProcessor(config)
+        processor.fetcher = mock_fetcher
+        processor.held = frozenset({"foo"})
+
+        (only,) = await processor.process_stream_groups()
+
+        assert (only.stream.channel, only.priority) == ("foo", 100)
+        (row,) = processor.statuses()
+        assert row.state is ChannelState.LIVE
+        assert mock_fetcher.fetch_stream_info.await_count == 1
+
+    @pytest.mark.asyncio
     async def test_lookup_failed_matches_any_spelling(self, mock_fetcher):
         """A failed lookup is found by any spelling of the channel."""
         mock_fetcher.fetch_stream_info.return_value = None
