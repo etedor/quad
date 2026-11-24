@@ -55,7 +55,9 @@ final class Tile {
 /// The window's content: Quadlink's tiles arranged by the ranked layouts for its size.
 ///
 /// ← → cycle layouts · drag a tile onto another to rearrange · click a smaller tile to promote it ·
-/// 1–4 hide or show a slot · [ ] change the minimum width · H toggles the overlay.
+/// 1–4 hide or show a slot · [ ] change the minimum width · M mutes · H toggles the overlay.
+///
+/// Audio follows the primary tile: the largest, which promoting a tile moves.
 final class PlayerWall: NSView {
     private let tiles = (1...4).map(Tile.init)
     private let overlay = CATextLayer()
@@ -69,12 +71,14 @@ final class PlayerWall: NSView {
     private var index = 0
     private var dragFrom: Int?
     private var dragged = false
+    private var muted: Bool
 
     override init(frame: NSRect) {
         let saved = defaults.array(forKey: "order") as? [Int] ?? []
         order = Set(saved) == [1, 2, 3, 4] ? saved : [1, 2, 3, 4]
         hiddenSlots = Set(defaults.array(forKey: "hidden") as? [Int] ?? [])
         minWidth = defaults.object(forKey: "minWidth") as? Double ?? 480
+        muted = defaults.bool(forKey: "muted")
         if let sig = defaults.string(forKey: "sig"), let kind = defaults.string(forKey: "kind") {
             current = (sig, kind)
         }
@@ -138,8 +142,11 @@ final class PlayerWall: NSView {
     private func apply() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let placed = Dictionary(uniqueKeysWithValues: placements().map { ($0.slot, $0.frame) })
+        let shown = placements()
+        let placed = Dictionary(uniqueKeysWithValues: shown.map { ($0.slot, $0.frame) })
+        let audible = muted ? nil : shown.first?.slot
         for t in tiles {
+            t.player.isMuted = t.slot != audible
             guard let f = placed[t.slot] else {
                 t.layer.isHidden = true
                 continue
@@ -151,7 +158,7 @@ final class PlayerWall: NSView {
         let size = "\(Int(bounds.width))×\(Int(bounds.height)) pt"
         overlay.string = layouts.isEmpty
             ? " \(size) · nothing fits \(Int(minWidth)) pt: press [ or hide a slot "
-            : " layout \(index + 1) of \(layouts.count) · \(size) · min \(Int(minWidth)) pt · H hides "
+            : " layout \(index + 1) of \(layouts.count) · \(size) · min \(Int(minWidth)) pt\(muted ? " · muted" : "") · H hides "
         overlay.frame = CGRect(x: 12, y: 12, width: 420, height: 20)
         CATransaction.commit()
     }
@@ -198,6 +205,10 @@ final class PlayerWall: NSView {
         switch (event.keyCode, event.charactersIgnoringModifiers ?? "") {
         case (123, _): choose(index - 1)
         case (124, _): choose(index + 1)
+        case (_, "m"), (_, "M"):
+            muted.toggle()
+            defaults.set(muted, forKey: "muted")
+            apply()
         case (_, "h"), (_, "H"):
             overlay.isHidden.toggle()
             defaults.set(overlay.isHidden, forKey: "overlayHidden")
