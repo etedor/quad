@@ -1,0 +1,217 @@
+import AppKit
+import AVFoundation
+import Zones
+
+/// One of Quadlink's four tiles: a player that rebuilds itself on a stall, as QuadStream does.
+final class Tile {
+    let slot: Int
+    let player = AVPlayer()
+    let layer: AVPlayerLayer
+    let label = CATextLayer()
+    private var observers: [NSObjectProtocol] = []
+    private var status: NSKeyValueObservation?
+
+    var url: URL { URL(string: "https://quadlink.et42.net/streams/ll/\(slot)")! }
+
+    init(slot: Int) {
+        self.slot = slot
+        layer = AVPlayerLayer(player: player)
+        layer.videoGravity = .resizeAspect
+        layer.backgroundColor = NSColor.black.cgColor
+        player.isMuted = true
+        label.string = "\(slot)"
+        label.fontSize = 13
+        label.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
+        label.foregroundColor = NSColor.white.cgColor
+        label.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
+        label.cornerRadius = 3
+        label.alignmentMode = .center
+        layer.addSublayer(label)
+        restart()
+    }
+
+    // the relay keeps every playlist live, so a fresh item resumes at its live edge
+    func restart() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        let item = AVPlayerItem(url: url)
+        observers = [
+            NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main
+            ) { [weak self] _ in self?.restart() },
+            NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main
+            ) { [weak self] _ in self?.restart() },
+        ]
+        // a failed item (relay restarting, HTTP error) is retried after a pause
+        status = item.observe(\.status) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self?.restart() }
+        }
+        player.replaceCurrentItem(with: item)
+        player.play()
+    }
+}
+
+/// The window's content: Quadlink's tiles arranged by the ranked layouts for its size.
+///
+/// ← → cycle layouts · drag a tile onto another to rearrange · click a smaller tile to promote it ·
+/// 1–4 hide or show a slot · [ ] change the minimum width · H toggles the overlay.
+final class PlayerWall: NSView {
+    private let tiles = (1...4).map(Tile.init)
+    private let overlay = CATextLayer()
+    private let defaults = UserDefaults.standard
+
+    private var order: [Int]
+    private var hiddenSlots: Set<Int>
+    private var minWidth: Double
+    private var current: (sig: String, kind: String)?
+    private var layouts: [Layout] = []
+    private var index = 0
+    private var dragFrom: Int?
+    private var dragged = false
+
+    override init(frame: NSRect) {
+        let saved = defaults.array(forKey: "order") as? [Int] ?? []
+        order = Set(saved) == [1, 2, 3, 4] ? saved : [1, 2, 3, 4]
+        hiddenSlots = Set(defaults.array(forKey: "hidden") as? [Int] ?? [])
+        minWidth = defaults.object(forKey: "minWidth") as? Double ?? 480
+        if let sig = defaults.string(forKey: "sig"), let kind = defaults.string(forKey: "kind") {
+            current = (sig, kind)
+        }
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+        for t in tiles { layer?.addSublayer(t.layer) }
+        overlay.fontSize = 12
+        overlay.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        overlay.foregroundColor = NSColor.white.withAlphaComponent(0.85).cgColor
+        overlay.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor
+        overlay.cornerRadius = 4
+        overlay.isHidden = defaults.bool(forKey: "overlayHidden")
+        layer?.addSublayer(overlay)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError() }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidChangeBackingProperties() {
+        let scale = window?.backingScaleFactor ?? 2
+        overlay.contentsScale = scale
+        for t in tiles { t.label.contentsScale = scale }
+    }
+
+    override func layout() {
+        super.layout()
+        recompute()
+    }
+
+    private var visible: [Int] { order.filter { !hiddenSlots.contains($0) } }
+
+    private func recompute() {
+        layouts = rank(
+            width: bounds.width, height: bounds.height, count: visible.count,
+            options: LayoutOptions(minWidth: minWidth)
+        )
+        // keep the chosen layout through a resize: the same structure, else the same kind
+        if let c = current {
+            index = layouts.firstIndex { $0.sig == c.sig } ?? layouts.firstIndex { $0.kind == c.kind } ?? 0
+        } else {
+            index = 0
+        }
+        apply()
+    }
+
+    /// Slot shown in each stream rectangle of the current layout, in the view's coordinates.
+    private func placements() -> [(slot: Int, frame: NSRect)] {
+        guard index < layouts.count else { return [] }
+        let l = layouts[index]
+        let shown = visible
+        return zoneOrder(l).enumerated().map { rank, zi in
+            let r = l.streams[zi]
+            // the layout engine measures from the top; AppKit from the bottom
+            return (shown[rank], NSRect(x: r.x, y: bounds.height - r.y - r.h, width: r.w, height: r.h))
+        }
+    }
+
+    private func apply() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let placed = Dictionary(uniqueKeysWithValues: placements().map { ($0.slot, $0.frame) })
+        for t in tiles {
+            guard let f = placed[t.slot] else {
+                t.layer.isHidden = true
+                continue
+            }
+            t.layer.isHidden = false
+            t.layer.frame = f
+            t.label.frame = CGRect(x: 8, y: f.height - 26, width: 24, height: 18)
+        }
+        let size = "\(Int(bounds.width))×\(Int(bounds.height)) pt"
+        overlay.string = layouts.isEmpty
+            ? " \(size) · nothing fits \(Int(minWidth)) pt: press [ or hide a slot "
+            : " layout \(index + 1) of \(layouts.count) · \(size) · min \(Int(minWidth)) pt · H hides "
+        overlay.frame = CGRect(x: 12, y: 12, width: 420, height: 20)
+        CATransaction.commit()
+    }
+
+    private func choose(_ i: Int) {
+        guard !layouts.isEmpty else { return }
+        index = (i + layouts.count) % layouts.count
+        current = (layouts[index].sig, layouts[index].kind)
+        defaults.set(current?.sig, forKey: "sig")
+        defaults.set(current?.kind, forKey: "kind")
+        apply()
+    }
+
+    private func swapSlots(_ a: Int, _ b: Int) {
+        guard let i = order.firstIndex(of: a), let j = order.firstIndex(of: b), i != j else { return }
+        order.swapAt(i, j)
+        defaults.set(order, forKey: "order")
+        apply()
+    }
+
+    private func slot(at event: NSEvent) -> Int? {
+        let p = convert(event.locationInWindow, from: nil)
+        return placements().first { $0.frame.contains(p) }?.slot
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        dragFrom = slot(at: event)
+        dragged = false
+    }
+
+    override func mouseDragged(with _: NSEvent) { dragged = true }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { dragFrom = nil }
+        guard let from = dragFrom else { return }
+        if dragged {
+            if let to = slot(at: event) { swapSlots(from, to) }
+        } else if let primary = visible.first, from != primary {
+            swapSlots(from, primary)
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch (event.keyCode, event.charactersIgnoringModifiers ?? "") {
+        case (123, _): choose(index - 1)
+        case (124, _): choose(index + 1)
+        case (_, "h"), (_, "H"):
+            overlay.isHidden.toggle()
+            defaults.set(overlay.isHidden, forKey: "overlayHidden")
+        case (_, "["), (_, "]"):
+            minWidth = max(240, minWidth + (event.charactersIgnoringModifiers == "]" ? 20 : -20))
+            defaults.set(minWidth, forKey: "minWidth")
+            recompute()
+        case let (_, c) where ["1", "2", "3", "4"].contains(c):
+            let s = Int(c)!
+            if hiddenSlots.contains(s) { hiddenSlots.remove(s) } else { hiddenSlots.insert(s) }
+            defaults.set(Array(hiddenSlots), forKey: "hidden")
+            recompute()
+        default:
+            super.keyDown(with: event)
+        }
+    }
+}

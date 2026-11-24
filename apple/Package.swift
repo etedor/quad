@@ -1,0 +1,14 @@
+// swift-tools-version:6.0
+import PackageDescription
+
+let package = Package(
+    name: "QuadlinkMac",
+    platforms: [.macOS(.v14)],
+    targets: [
+        .target(name: "Zones"),
+        .executableTarget(name: "QuadlinkMac", dependencies: ["Zones"]),
+        .executableTarget(name: "zones-sweep", dependencies: ["Zones"]),
+    ],
+    // AppKit callbacks and AVFoundation notifications predate strict concurrency checking
+    swiftLanguageModes: [.v5]
+)
