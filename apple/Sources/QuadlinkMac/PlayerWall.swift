@@ -54,9 +54,9 @@ final class Tile {
 
 /// The window's content: Quadlink's tiles arranged by the ranked layouts for its size.
 ///
-/// The layouts button (top right) pops out one segment per layout · drag a tile onto another to
-/// rearrange · click a smaller tile to promote it · 1–4 hide or show a slot · [ ] change the
-/// minimum width · M mutes.
+/// The layouts button (top right) and the View menu choose a layout; the View menu also shows or
+/// hides slots, mutes and sets the minimum width. Drag a tile onto another to rearrange; click a
+/// smaller tile to promote it.
 ///
 /// Audio follows the primary tile: the largest, which promoting a tile moves.
 final class PlayerWall: NSView {
@@ -293,23 +293,73 @@ final class PlayerWall: NSView {
         }
     }
 
-    override func keyDown(with event: NSEvent) {
-        switch (event.keyCode, event.charactersIgnoringModifiers ?? "") {
-        case (_, "m"), (_, "M"):
-            muted.toggle()
-            defaults.set(muted, forKey: "muted")
-            apply()
-        case (_, "["), (_, "]"):
-            minWidth = max(240, minWidth + (event.charactersIgnoringModifiers == "]" ? 20 : -20))
-            defaults.set(minWidth, forKey: "minWidth")
-            recompute()
-        case let (_, c) where ["1", "2", "3", "4"].contains(c):
-            let s = Int(c)!
-            if hiddenSlots.contains(s) { hiddenSlots.remove(s) } else { hiddenSlots.insert(s) }
-            defaults.set(Array(hiddenSlots), forKey: "hidden")
-            recompute()
+    // the View menu's actions; each reaches this view through the responder chain
+
+    static let widths: [Double] = [320, 400, 480, 560, 640, 720]
+
+    @objc func chooseLayout(_ sender: NSMenuItem) { choose(sender.tag) }
+
+    @objc func toggleSlot(_ sender: NSMenuItem) {
+        let s = sender.tag
+        if hiddenSlots.contains(s) { hiddenSlots.remove(s) } else { hiddenSlots.insert(s) }
+        defaults.set(Array(hiddenSlots), forKey: "hidden")
+        recompute()
+    }
+
+    @objc func toggleMute(_: Any?) {
+        muted.toggle()
+        defaults.set(muted, forKey: "muted")
+        apply()
+    }
+
+    @objc func setMinimumWidth(_ sender: NSMenuItem) { setMinWidth(Double(sender.tag)) }
+    @objc func narrowerMinimum(_: Any?) { setMinWidth(minWidth - 20) }
+    @objc func widerMinimum(_: Any?) { setMinWidth(minWidth + 20) }
+
+    private func setMinWidth(_ w: Double) {
+        minWidth = max(240, w)
+        defaults.set(minWidth, forKey: "minWidth")
+        recompute()
+    }
+
+    /// "1 large, 3 small", "4 equal" and so on: what a layout offers, for its menu item.
+    private func title(_ l: Layout) -> String {
+        if l.count == 1 { return "1 stream" }
+        if l.large == l.count { return "\(l.count) equal" }
+        return "\(l.large) large, \(l.count - l.large) small"
+    }
+}
+
+extension PlayerWall: NSMenuItemValidation, NSMenuDelegate {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(toggleSlot(_:)):
+            item.state = hiddenSlots.contains(item.tag) ? .off : .on
+        case #selector(toggleMute(_:)):
+            item.state = muted ? .on : .off
+        case #selector(setMinimumWidth(_:)):
+            item.state = Double(item.tag) == minWidth ? .on : .off
+        case #selector(chooseLayout(_:)):
+            item.state = item.tag == index ? .on : .off
         default:
-            super.keyDown(with: event)
+            break
+        }
+        return true
+    }
+
+    /// Rebuilds the Layouts submenu as it opens, from the current window.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        switch menu.title {
+        case "Layouts":
+            menu.removeAllItems()
+            for (i, l) in layouts.enumerated() {
+                let item = NSMenuItem(title: title(l), action: #selector(chooseLayout(_:)), keyEquivalent: "")
+                item.tag = i
+                item.image = thumbnail(l)
+                menu.addItem(item)
+            }
+        default:
+            break
         }
     }
 }
