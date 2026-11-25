@@ -110,6 +110,13 @@ final class PlayerWall: NSView {
 
     private static let capsuleHeight = 40.0
 
+    // the web UI's --twitch purple; on dark, its lighter mix with white (--accent-ink there)
+    static let purple = NSColor(name: "QuadlinkPurple") { appearance in
+        appearance.bestMatch(from: [.darkAqua, .vibrantDark]) != nil
+            ? NSColor(srgbRed: 0xBD / 255, green: 0x91 / 255, blue: 0xFF / 255, alpha: 1)
+            : NSColor(srgbRed: 0x91 / 255, green: 0x47 / 255, blue: 0xFF / 255, alpha: 1)
+    }
+
     private func setUpControls() {
         let toggle = NSButton(
             image: NSImage(systemSymbolName: "rectangle.split.2x2", accessibilityDescription: "Layouts")!,
@@ -122,6 +129,7 @@ final class PlayerWall: NSView {
         toggle.symbolConfiguration = .init(pointSize: 15, weight: .regular)
 
         picker.trackingMode = .selectOne
+        picker.selectedSegmentBezelColor = Self.purple
         picker.segmentStyle = .automatic
         picker.controlSize = .large
         picker.target = self
@@ -154,7 +162,7 @@ final class PlayerWall: NSView {
     @objc private func togglePicker(_ sender: NSButton) {
         picker.isHidden = sender.state == .off
         divider.isHidden = picker.isHidden
-        sender.contentTintColor = sender.state == .on ? .controlAccentColor : .labelColor
+        sender.contentTintColor = sender.state == .on ? Self.purple : .labelColor
     }
 
     @objc private func pickLayout() {
