@@ -1,12 +1,12 @@
 {
-  "commit": "e247c99",
-  "date": "2026-11-24",
-  "reason": "first baseline: four live tiles at 1280x720, audio on the primary",
+  "commit": "a01dc1d",
+  "date": "2026-11-25",
+  "reason": "glow off without bars, unseen tiles stopped, muted tiles skip audio, release build",
   "metrics": {
-    "footprint_median_mb": 143.5,
-    "footprint_peak_mb": 146.9,
-    "growth_mb_per_min": -2.03,
-    "cpu_percent": 9.7,
+    "footprint_median_mb": 118.2,
+    "footprint_peak_mb": 142.6,
+    "growth_mb_per_min": -2.08,
+    "cpu_percent": 17.8,
     "samples": 95,
     "seconds": 478
   }
