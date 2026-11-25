@@ -1,4 +1,4 @@
-CONFIG ?= debug
+CONFIG ?= release
 APP := build/Quadlink.app
 
 .PHONY: app run sweep bench bench-accept clean

@@ -22,6 +22,22 @@ final class Tile {
     // frames are pulled this small: the blur leaves no detail, and the decoder does the scaling
     private static let spillSize = (width: 64, height: 36)
     private var status: NSKeyValueObservation?
+    private var tracks: NSKeyValueObservation?
+    private var audible = false
+
+    /// Plays this tile's sound or not. A tile that isn't heard has its audio track switched off,
+    /// so it isn't decoded at all; muting alone still decodes and resamples it.
+    func setAudible(_ on: Bool) {
+        audible = on
+        player.isMuted = !on
+        enableAudio()
+    }
+
+    private func enableAudio() {
+        for t in player.currentItem?.tracks ?? [] where t.assetTrack?.mediaType == .audio {
+            if t.isEnabled != audible { t.isEnabled = audible }
+        }
+    }
 
     var url: URL { URL(string: "https://quadlink.et42.net/streams/ll/\(slot)")! }
 
@@ -150,6 +166,8 @@ final class Tile {
             guard item.status == .failed else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self?.restart() }
         }
+        // HLS lists its tracks only once the stream loads, and again after a discontinuity
+        tracks = item.observe(\.tracks) { [weak self] _, _ in self?.enableAudio() }
         player.replaceCurrentItem(with: item)
         player.play()
     }
@@ -367,7 +385,7 @@ final class PlayerWall: NSView {
         let placed = Dictionary(uniqueKeysWithValues: shown.map { ($0.slot, $0.frame) })
         let audible = muted ? nil : shown.first?.slot
         for t in tiles {
-            t.player.isMuted = t.slot != audible
+            t.setAudible(t.slot == audible)
             guard let f = placed[t.slot] else {
                 t.layer.isHidden = true
                 t.spill.isHidden = true
