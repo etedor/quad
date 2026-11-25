@@ -142,6 +142,42 @@ func sideWaste(_ streams: [Rect], width W: Double, height H: Double) -> Double {
     return bands.reduce(0) { $0 + max(0, W - $1.used) * ($1.y1 - $1.y0) } / (W * H)
 }
 
+func measure(_ streams: [Rect], sig: String, kind: String?, width W: Double, height H: Double, options o: LayoutOptions) -> Layout {
+    let areas = streams.map(\.area)
+    let biggest = areas.max()!, total = areas.reduce(0, +)
+    let coverage = total / (W * H)
+    let evenness = areas.min()! / biggest
+    let primary = biggest / (W * H)
+    let large = areas.filter { $0 >= biggest * same * same }.count
+    let side = sideWaste(streams, width: W, height: H)
+    // primary size orders the list; this only orders layouts of equal primary
+    let score = (1 - o.bias) * coverage * (0.5 + 0.5 * evenness)
+        + o.bias * (primary + 0.01 * coverage) - 0.05 * side
+    return Layout(
+        streams: streams, sig: sig, kind: kind ?? "\(streams.count) streams, \(large) large", count: streams.count,
+        large: large, primary: primary, coverage: coverage, side: side, score: score
+    )
+}
+
+/// The full-width option: the primary as wide as the window allows, the other streams in one
+/// even row below it at whatever size that leaves, minimum width or not.
+///
+/// The primary and its row form one block of aspect 16:9 ÷ (1 + 1/(n−1)), 4:3 for four streams;
+/// a window taller than the block letterboxes it, a wider one pillarboxes it.
+public func fullWidth(width W: Double, height H: Double, count n: Int, options o: LayoutOptions = .init()) -> Layout {
+    let blockAspect = n == 1 ? aspect : aspect / (1 + 1 / Double(n - 1))
+    let w = min(W, H * blockAspect), h = w / blockAspect
+    let x0 = (W - w) / 2, y0 = (H - h) / 2
+    var streams = [Rect(x: x0, y: y0, w: w, h: w / aspect)]
+    if n > 1 {
+        let sw = w / Double(n - 1)
+        for i in 0..<(n - 1) {
+            streams.append(Rect(x: x0 + Double(i) * sw, y: y0 + w / aspect, w: sw, h: sw / aspect))
+        }
+    }
+    return measure(streams, sig: "full", kind: "\(n) streams, full width", width: W, height: H, options: o)
+}
+
 func candidates(width W: Double, height H: Double, count n: Int, options o: LayoutOptions) -> [Layout] {
     var scored: [Layout] = []
     for tree in trees(n) {
@@ -150,20 +186,7 @@ func candidates(width W: Double, height H: Double, count n: Int, options o: Layo
         place(tree, x: (W - w) / 2, y: (H - h) / 2, w: w, into: &streams)
         guard streams.map(\.w).min()! >= o.minWidth, sizeClasses(streams) <= 2, smallsAfterLarge(streams)
         else { continue }
-        let areas = streams.map(\.area)
-        let biggest = areas.max()!, total = areas.reduce(0, +)
-        let coverage = total / (W * H)
-        let evenness = areas.min()! / biggest
-        let primary = biggest / (W * H)
-        let large = areas.filter { $0 >= biggest * same * same }.count
-        let side = sideWaste(streams, width: W, height: H)
-        // primary size orders the list; this only orders layouts of equal primary
-        let score = (1 - o.bias) * coverage * (0.5 + 0.5 * evenness)
-            + o.bias * (primary + 0.01 * coverage) - 0.05 * side
-        scored.append(Layout(
-            streams: streams, sig: tree.sig, kind: "\(n) streams, \(large) large", count: n, large: large,
-            primary: primary, coverage: coverage, side: side, score: score
-        ))
+        scored.append(measure(streams, sig: tree.sig, kind: nil, width: W, height: H, options: o))
     }
     // when a layout fits two or more streams at the best primary size, one with a single large
     // stream gives up a full-size view for small ones
@@ -210,20 +233,17 @@ func byPrimary(_ a: Layout, _ b: Layout) -> Bool {
 /// The layouts worth offering for a window, largest primary first.
 ///
 /// A layout with all `count` streams is always offered: below the minimum width, if nothing else
-/// fits, the best `fallbacks` of them plus the one of equal streams with the widest streams. One
-/// stream filling the window is always offered too. Any other layout showing fewer streams is
+/// fits, the best `fallbacks` of them plus the one of equal streams with the widest streams. The
+/// full-width option (see `fullWidth`) is always offered too. A layout showing fewer streams is
 /// offered only when its primary is `fewerGain` times wider than every layout showing more of them.
 public func rank(width W: Double, height H: Double, count n: Int, options o: LayoutOptions = .init()) -> [Layout] {
     guard n > 0, W > 0, H > 0 else { return [] }
     var all: [Layout] = []
-    var bestMore = 0.0
+    // the full-width option shows all n streams, so fewer streams must beat its primary too
+    let full = fullWidth(width: W, height: H, count: n, options: o)
+    var bestMore = full.primary
     for k in stride(from: n, through: 1, by: -1) {
         var found = candidates(width: W, height: H, count: k, options: o)
-        if k == 1, found.isEmpty {
-            var any = o
-            any.minWidth = 0
-            found = candidates(width: W, height: H, count: 1, options: any)
-        }
         // every view offers all n streams: when none meets the min width, the best `fallbacks` of
         // them by the usual order, largest primary first
         if k == n, found.isEmpty {
@@ -246,26 +266,28 @@ public func rank(width W: Double, height H: Double, count n: Int, options o: Lay
             }
             if let e = equal, fresh(e) { found.append(e) }
         }
-        // one stream filling the window is always on offer, as the largest view there is
-        all += found.filter { k == n || k == 1 || $0.primary >= bestMore * o.fewerGain * o.fewerGain }
+        all += found.filter { k == n || $0.primary >= bestMore * o.fewerGain * o.fewerGain }
         bestMore = max(bestMore, found.map(\.primary).max() ?? 0)
     }
-    let order = all.sorted(by: byPrimary)
+    // the full-width option is always offered, in place of any layout of the same geometry
+    let order = (all + [full]).sorted(by: byPrimary)
     var out: [Layout] = []
-    var seen: [[Rect]] = []
+    var seen: [[Rect]] = [canonical(full.streams)]
     // a layout within 3% of a better-ranked one, stream by stream, is the same layout
     let tolerance = 0.03 * max(W, H)
     for c in order {
+        if c.sig == "full" {
+            out.append(c)
+            continue
+        }
         let mine = canonical(c.streams)
         if seen.contains(where: { sameLayout(mine, $0, tolerance: tolerance) }) { continue }
         seen.append(mine)
         out.append(c)
     }
-    // the cap keeps a layout of all n streams, which tends to rank last
+    // the full-width option shows all n streams and ranks near the top; the cap still keeps it
     var kept = Array(out.prefix(o.limit))
-    if !kept.contains(where: { $0.count == n }), let allShown = out.first(where: { $0.count == n }), !kept.isEmpty {
-        kept[kept.count - 1] = allShown
-    }
+    if !kept.contains(where: { $0.sig == "full" }) { kept[kept.count - 1] = full }
     return kept
 }
 

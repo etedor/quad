@@ -34,13 +34,14 @@ for minW in [320.0, 420, 480] {
                 runs += 1
                 let at = "\(W)x\(H) n=\(n) minW=\(Int(minW))"
                 if !list.contains(where: { $0.count == n }) { fail("a layout shows all streams", at) }
-                if n > 1, !list.contains(where: { $0.count == 1 }) { fail("a single stream is offered", at) }
+                if list.filter({ $0.sig == "full" }).count != 1 { fail("the full-width option is offered once", at) }
                 for (i, c) in list.enumerated() {
                     let s = c.streams
                     if s.count != c.count || c.count > n { fail("stream count matches", at) }
                     for r in s {
-                        let fallback = list.filter { $0.count == n }.allSatisfy { $0.streams.contains { $0.w < minW - 0.5 } }
-                        if r.w < minW - 0.5, !(c.count == n && fallback), c.count != 1 {
+                        let fallback = list.filter { $0.count == n && $0.sig != "full" }
+                            .allSatisfy { $0.streams.contains { $0.w < minW - 0.5 } }
+                        if r.w < minW - 0.5, !(c.count == n && fallback), c.sig != "full" {
                             fail("only the all-streams fallback goes below the min width", at)
                         }
                         if abs(r.w / r.h - aspect) > 0.01 { fail("every stream is 16:9", at) }
@@ -58,7 +59,7 @@ for minW in [320.0, 420, 480] {
                     if i > 0, c.primary > list[i - 1].primary / (same * same) {
                         fail("sorted by primary size, largest first", at)
                     }
-                    if c.count < n, c.count > 1,
+                    if c.count < n,
                        list.contains(where: { $0.count > c.count && c.primary < $0.primary * 1.5625 * same }) {
                         fail("fewer streams only for a primary 25% wider", at)
                     }
