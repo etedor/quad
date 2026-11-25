@@ -174,9 +174,13 @@ func candidates(width W: Double, height H: Double, count n: Int, options o: Layo
     // a layout whose every stream, largest to smallest, is no bigger than another layout's has
     // nothing to offer over it
     func widths(_ l: Layout) -> [Double] { l.streams.map(\.w).sorted(by: >) }
+    // equal sizes go to the layout with fewer bars at its sides: a stack is pillarboxed where a
+    // grid of the same streams is letterboxed
     func dominates(_ a: Layout, _ b: Layout) -> Bool {
         let p = widths(a), q = widths(b)
-        return zip(p, q).allSatisfy { $0 >= $1 * same } && zip(p, q).contains { $0 > $1 / same }
+        guard zip(p, q).allSatisfy({ $0 >= $1 * same }) else { return false }
+        if zip(p, q).contains(where: { $0 > $1 / same }) { return true }
+        return a.side < b.side - 0.01
     }
     let kept = scored.filter { c in !scored.contains { $0.sig != c.sig && dominates($0, c) } }
     return kept.sorted { $0.score > $1.score }
@@ -206,14 +210,20 @@ func byPrimary(_ a: Layout, _ b: Layout) -> Bool {
 /// The layouts worth offering for a window, largest primary first.
 ///
 /// A layout with all `count` streams is always offered: below the minimum width, if nothing else
-/// fits, the best `fallbacks` of them plus the one of equal streams with the widest streams. A layout showing fewer streams is offered only when its primary is `fewerGain` times
-/// wider than every layout showing more of them.
+/// fits, the best `fallbacks` of them plus the one of equal streams with the widest streams. One
+/// stream filling the window is always offered too. Any other layout showing fewer streams is
+/// offered only when its primary is `fewerGain` times wider than every layout showing more of them.
 public func rank(width W: Double, height H: Double, count n: Int, options o: LayoutOptions = .init()) -> [Layout] {
     guard n > 0, W > 0, H > 0 else { return [] }
     var all: [Layout] = []
     var bestMore = 0.0
     for k in stride(from: n, through: 1, by: -1) {
         var found = candidates(width: W, height: H, count: k, options: o)
+        if k == 1, found.isEmpty {
+            var any = o
+            any.minWidth = 0
+            found = candidates(width: W, height: H, count: 1, options: any)
+        }
         // every view offers all n streams: when none meets the min width, the best `fallbacks` of
         // them by the usual order, largest primary first
         if k == n, found.isEmpty {
@@ -236,7 +246,8 @@ public func rank(width W: Double, height H: Double, count n: Int, options o: Lay
             }
             if let e = equal, fresh(e) { found.append(e) }
         }
-        all += found.filter { k == n || $0.primary >= bestMore * o.fewerGain * o.fewerGain }
+        // one stream filling the window is always on offer, as the largest view there is
+        all += found.filter { k == n || k == 1 || $0.primary >= bestMore * o.fewerGain * o.fewerGain }
         bestMore = max(bestMore, found.map(\.primary).max() ?? 0)
     }
     let order = all.sorted(by: byPrimary)
