@@ -295,7 +295,7 @@ final class PlayerWall: NSView {
 
     // the View menu's actions; each reaches this view through the responder chain
 
-    static let widths: [Double] = [320, 400, 480, 560, 640, 720]
+    static let widths: [Double] = [320, 360, 400, 480, 560, 640, 720]
 
     @objc func chooseLayout(_ sender: NSMenuItem) { choose(sender.tag) }
 
