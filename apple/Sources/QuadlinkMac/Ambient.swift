@@ -2,148 +2,120 @@ import AppKit
 import AVFoundation
 
 /// TV-backlight colours in the bars around the layout: each stream edge that faces a bar lends
-/// the bar its colours along that edge, dimmed, falling off to black away from the video.
+/// that bar its average colours, dimmed, fading to black away from the video.
 ///
-/// Colours only, never the picture. Each bar is one strip of colour samples, stretched smoothly
-/// along the bar, so neighbouring samples and neighbouring streams flow into each other; a mask
-/// fades it away from the video, and new colours cross-fade over a second.
+/// Colours only, never the picture: each edge is reduced to a few segment averages, blended over
+/// a second and blurred together, so a cut or a flash drifts in rather than flickers.
 final class Ambient {
     let layer = CALayer()
 
-    /// Frames are pulled this small: an edge's colours need no detail, and the decoder scales.
+    /// Frames are pulled this small: an edge average needs no detail, and the scaling is the
+    /// decoder's work, not ours.
     static let sampleSize = (width: 64, height: 36)
-    private static let brightness = 0.7
+    private static let brightness = 0.85
     // averaging pulls colours toward grey; this much saturation puts some back
     private static let saturation = 1.6
     private static let blend = 1.0
-    // one colour sample per this many points along a bar
-    private static let spacing = 24.0
-    // the share of the picture, inward from an edge, whose colours light that edge's bar
+    private static let segments = 6
+    // the share of the picture, inward from an edge, whose average colours that edge's band
     private static let depth = 0.2
-    // the fall-off away from the video: opacity at each stop across the bar
-    private static let falloff: [(at: Double, alpha: Double)] = [(0, 1), (0.15, 0.8), (0.4, 0.42), (0.7, 0.14), (1, 0)]
+    // the band holds its colour this far out from the video before fading to black
+    private static let hold = 0.3
 
     enum Edge { case top, bottom, left, right }
 
-    /// One bar beside the layout and the stream edges that face it.
-    private struct Bar {
+    private struct Band {
+        let slot: Int
         let edge: Edge
-        let layer: CALayer
-        // each stream's span along the bar, in points from the bar's start (left or top)
-        let spans: [(slot: Int, from: Double, length: Double)]
-        let length: Double
+        let layers: [CAGradientLayer]
     }
 
-    private var bars: [Bar] = []
-    // the last colours sampled from each stream's edges, kept when a stream has no new frame
-    private var cache: [String: [CGColor]] = [:]
+    private var bands: [Band] = []
 
     init() {
         layer.masksToBounds = true
+        // a blur across the segments hides the steps between them
+        if let blur = CIFilter(name: "CIGaussianBlur") {
+            blur.setValue(18, forKey: kCIInputRadiusKey)
+            layer.filters = [blur]
+        }
     }
 
-    /// Lays out one strip per bar around the layout. Frames are in the host view's coordinates,
-    /// y up.
+    /// Lays out one band per stream edge that faces a bar. Frames are in the host view's
+    /// coordinates, y up.
     func layout(placed: [Int: NSRect], in bounds: NSRect) {
         layer.sublayers?.forEach { $0.removeFromSuperlayer() }
-        bars = []
+        bands = []
         layer.frame = bounds
         guard !placed.isEmpty, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let box = placed.values.reduce(placed.values.first!) { $0.union($1) }
-        let regions: [(Edge, NSRect)] = [
-            (.top, NSRect(x: bounds.minX, y: box.maxY, width: bounds.width, height: bounds.maxY - box.maxY)),
-            (.bottom, NSRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: box.minY - bounds.minY)),
-            (.left, NSRect(x: bounds.minX, y: bounds.minY, width: box.minX - bounds.minX, height: bounds.height)),
-            (.right, NSRect(x: box.maxX, y: bounds.minY, width: bounds.maxX - box.maxX, height: bounds.height)),
-        ]
-        for (edge, region) in regions where region.width > 1 && region.height > 1 {
-            var spans: [(slot: Int, from: Double, length: Double)] = []
-            for (slot, f) in placed {
-                switch edge {
-                case .top where abs(f.maxY - box.maxY) < 1: spans.append((slot, f.minX - region.minX, f.width))
-                case .bottom where abs(f.minY - box.minY) < 1: spans.append((slot, f.minX - region.minX, f.width))
-                case .left where abs(f.minX - box.minX) < 1: spans.append((slot, region.maxY - f.maxY, f.height))
-                case .right where abs(f.maxX - box.maxX) < 1: spans.append((slot, region.maxY - f.maxY, f.height))
-                default: break
-                }
+        for (slot, f) in placed {
+            if abs(f.maxY - box.maxY) < 1, bounds.maxY - box.maxY > 1 {
+                add(slot, .top, NSRect(x: f.minX, y: box.maxY, width: f.width, height: bounds.maxY - box.maxY))
             }
-            guard !spans.isEmpty else { continue }
-            let strip = CALayer()
-            strip.frame = region
-            strip.magnificationFilter = .linear
-            strip.backgroundColor = NSColor.black.cgColor
-            let mask = CAGradientLayer()
-            mask.frame = strip.bounds
-            mask.colors = Self.falloff.map { NSColor(white: 1, alpha: $0.alpha).cgColor }
-            mask.locations = Self.falloff.map { NSNumber(value: $0.at) }
-            // opaque against the video, clear toward the window's edge
-            switch edge {
-            case .top: (mask.startPoint, mask.endPoint) = (CGPoint(x: 0.5, y: 0), CGPoint(x: 0.5, y: 1))
-            case .bottom: (mask.startPoint, mask.endPoint) = (CGPoint(x: 0.5, y: 1), CGPoint(x: 0.5, y: 0))
-            case .left: (mask.startPoint, mask.endPoint) = (CGPoint(x: 1, y: 0.5), CGPoint(x: 0, y: 0.5))
-            case .right: (mask.startPoint, mask.endPoint) = (CGPoint(x: 0, y: 0.5), CGPoint(x: 1, y: 0.5))
+            if abs(f.minY - box.minY) < 1, box.minY - bounds.minY > 1 {
+                add(slot, .bottom, NSRect(x: f.minX, y: bounds.minY, width: f.width, height: box.minY - bounds.minY))
             }
-            strip.mask = mask
-            layer.addSublayer(strip)
-            let length = edge == .top || edge == .bottom ? region.width : region.height
-            bars.append(Bar(edge: edge, layer: strip, spans: spans, length: length))
+            if abs(f.minX - box.minX) < 1, box.minX - bounds.minX > 1 {
+                add(slot, .left, NSRect(x: bounds.minX, y: f.minY, width: box.minX - bounds.minX, height: f.height))
+            }
+            if abs(f.maxX - box.maxX) < 1, bounds.maxX - box.maxX > 1 {
+                add(slot, .right, NSRect(x: box.maxX, y: f.minY, width: bounds.maxX - box.maxX, height: f.height))
+            }
         }
     }
 
-    /// Recolours every bar from its streams' newest frames.
-    func sample(_ outputs: [Int: AVPlayerItemVideoOutput]) {
-        guard !bars.isEmpty else { return }
-        var frames: [Int: CVPixelBuffer] = [:]
-        for (slot, out) in outputs {
-            let t = out.itemTime(forHostTime: CACurrentMediaTime())
-            if out.hasNewPixelBuffer(forItemTime: t), let buf = out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) {
-                frames[slot] = buf
+    private func add(_ slot: Int, _ edge: Edge, _ region: NSRect) {
+        let n = Self.segments
+        var layers: [CAGradientLayer] = []
+        for i in 0..<n {
+            let g = CAGradientLayer()
+            g.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.black.cgColor]
+            g.locations = [0, NSNumber(value: Self.hold), 1]
+            switch edge {
+            case .top, .bottom:
+                let w = region.width / Double(n)
+                g.frame = NSRect(x: region.minX + Double(i) * w, y: region.minY, width: w, height: region.height)
+            case .left, .right:
+                // segment 0 is the top of the picture; this layer's y grows upward
+                let h = region.height / Double(n)
+                g.frame = NSRect(x: region.minX, y: region.maxY - Double(i + 1) * h, width: region.width, height: h)
             }
+            // the colour sits against the video and fades to black toward the window's edge
+            switch edge {
+            case .top: (g.startPoint, g.endPoint) = (CGPoint(x: 0.5, y: 0), CGPoint(x: 0.5, y: 1))
+            case .bottom: (g.startPoint, g.endPoint) = (CGPoint(x: 0.5, y: 1), CGPoint(x: 0.5, y: 0))
+            case .left: (g.startPoint, g.endPoint) = (CGPoint(x: 1, y: 0.5), CGPoint(x: 0, y: 0.5))
+            case .right: (g.startPoint, g.endPoint) = (CGPoint(x: 0, y: 0.5), CGPoint(x: 1, y: 0.5))
+            }
+            layer.addSublayer(g)
+            layers.append(g)
         }
+        bands.append(Band(slot: slot, edge: edge, layers: layers))
+    }
+
+    /// Recolours every band from its stream's newest frame; streams with no new frame keep theirs.
+    func sample(_ outputs: [Int: AVPlayerItemVideoOutput]) {
+        guard !bands.isEmpty else { return }
         CATransaction.begin()
         CATransaction.setAnimationDuration(Self.blend)
-        for bar in bars {
-            let n = max(2, Int(bar.length / Self.spacing))
-            var pixels = [UInt32](repeating: 0xFF00_0000, count: n)
-            for span in bar.spans {
-                let count = max(2, Int(span.length / Self.spacing))
-                let key = "\(span.slot)-\(bar.edge)"
-                if let buf = frames[span.slot] { cache[key] = Self.edgeColors(buf, bar.edge, count: count) }
-                guard let colors = cache[key], colors.count == count else { continue }
-                for i in 0..<n {
-                    let at = (Double(i) + 0.5) * bar.length / Double(n)
-                    guard at >= span.from, at < span.from + span.length else { continue }
-                    let c = colors[min(count - 1, Int((at - span.from) / span.length * Double(count)))]
-                    pixels[i] = Self.pack(c)
+        var frames: [Int: CVPixelBuffer] = [:]
+        for band in bands {
+            if frames[band.slot] == nil, let out = outputs[band.slot] {
+                let t = out.itemTime(forHostTime: CACurrentMediaTime())
+                if out.hasNewPixelBuffer(forItemTime: t), let buf = out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) {
+                    frames[band.slot] = buf
                 }
             }
-            bar.layer.contents = Self.image(pixels, vertical: bar.edge == .left || bar.edge == .right)
+            guard let buf = frames[band.slot] else { continue }
+            for (i, color) in Self.edgeColors(buf, band.edge, count: Self.segments).enumerated() {
+                band.layers[i].colors = [color, color, NSColor.black.cgColor]
+            }
         }
         CATransaction.commit()
     }
 
-    /// A one-pixel strip of colours, along x for top and bottom bars and down y for side bars.
-    private static func image(_ pixels: [UInt32], vertical: Bool) -> CGImage? {
-        let w = vertical ? 1 : pixels.count, h = vertical ? pixels.count : 1
-        var data = pixels
-        return data.withUnsafeMutableBytes { raw in
-            CGContext(
-                data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-            )?.makeImage()
-        }
-    }
-
-    private static func pack(_ c: CGColor) -> UInt32 {
-        let comps = c.components ?? [0, 0, 0, 1]
-        let r = UInt32(max(0, min(1, comps[0])) * 255), g = UInt32(max(0, min(1, comps[1])) * 255)
-        let b = UInt32(max(0, min(1, comps[2])) * 255)
-        return 0xFF00_0000 | r << 16 | g << 8 | b
-    }
-
-    /// Average colours of `count` segments along one edge of a BGRA frame, dimmed and saturated,
-    /// in reading order: left to right, or top to bottom.
+    /// Average colours of `count` segments along one edge of a BGRA frame, dimmed.
     static func edgeColors(_ buffer: CVPixelBuffer, _ edge: Edge, count: Int) -> [CGColor] {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
@@ -175,7 +147,7 @@ final class Ambient {
             return NSColor(
                 hue: avg.hueComponent, saturation: min(1, avg.saturationComponent * saturation),
                 brightness: avg.brightnessComponent * brightness, alpha: 1
-            ).usingColorSpace(.sRGB)!.cgColor
+            ).cgColor
         }
     }
 }
