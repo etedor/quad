@@ -107,8 +107,6 @@ final class PlayerWall: NSView {
         videos.frame = bounds
         videos.autoresizingMask = [.width, .height]
         addSubview(videos)
-        // the ambient blur is a Core Image filter, which a layer-backed view must allow
-        videos.layerUsesCoreImageFilters = true
         videos.layer?.addSublayer(ambient.layer)
         for t in tiles { videos.layer?.addSublayer(t.layer) }
         setUpControls()
