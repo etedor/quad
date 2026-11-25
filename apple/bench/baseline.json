@@ -1,0 +1,13 @@
+{
+  "commit": "e247c99",
+  "date": "2026-11-24",
+  "reason": "first baseline: four live tiles at 1280x720, audio on the primary",
+  "metrics": {
+    "footprint_median_mb": 143.5,
+    "footprint_peak_mb": 146.9,
+    "growth_mb_per_min": -2.03,
+    "cpu_percent": 9.7,
+    "samples": 95,
+    "seconds": 478
+  }
+}
