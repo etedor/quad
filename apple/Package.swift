@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "QuadlinkMac",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("26.0")],
     targets: [
         .target(name: "Zones"),
         .executableTarget(name: "QuadlinkMac", dependencies: ["Zones"]),

@@ -64,11 +64,10 @@ final class PlayerWall: NSView {
     private let overlay = CATextLayer()
     // the players draw into their own subview, so the controls added after it stay on top
     private let videos = NSView()
-    private let picker = NSSegmentedControl()
-    // a one-segment control, so the toggle matches the picker in style and height and the
-    // capsule keeps its height when the picker appears
-    private let pickerButton = NSSegmentedControl()
-    private let controls = NSVisualEffectView()
+    // Liquid Glass: the toggle and the layout buttons share one size, so opening the row moves
+    // nothing, and one container lets neighbouring glass blend
+    private let controls = NSGlassEffectContainerView()
+    private let picker = NSStackView()
     private let defaults = UserDefaults.standard
 
     private var order: [Int]
@@ -108,60 +107,58 @@ final class PlayerWall: NSView {
         videos.layer?.addSublayer(overlay)
     }
 
+    private static let buttonSize = NSSize(width: 44, height: 32)
+
+    private func glassButton(image: NSImage?, action: Selector) -> NSButton {
+        let b = NSButton(image: image ?? NSImage(), target: self, action: action)
+        b.bezelStyle = .glass
+        b.setButtonType(.pushOnPushOff)
+        b.controlSize = .large
+        b.imagePosition = .imageOnly
+        b.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            b.widthAnchor.constraint(equalToConstant: Self.buttonSize.width),
+            b.heightAnchor.constraint(equalToConstant: Self.buttonSize.height),
+        ])
+        return b
+    }
+
     private func setUpControls() {
-        picker.segmentStyle = .separated
-        picker.trackingMode = .selectOne
-        picker.target = self
-        picker.action = #selector(pickLayout)
+        let toggle = glassButton(
+            image: NSImage(systemSymbolName: "rectangle.split.2x2", accessibilityDescription: "Layouts"),
+            action: #selector(togglePicker)
+        )
+        toggle.toolTip = "Layouts"
+        picker.orientation = .horizontal
+        picker.spacing = 6
         picker.isHidden = true
 
-        pickerButton.segmentStyle = .separated
-        pickerButton.trackingMode = .selectAny
-        pickerButton.segmentCount = 1
-        pickerButton.setImage(
-            NSImage(systemSymbolName: "rectangle.split.2x2", accessibilityDescription: "Layouts"), forSegment: 0
-        )
-        pickerButton.setToolTip("Layouts", forSegment: 0)
-        pickerButton.target = self
-        pickerButton.action = #selector(togglePicker)
-
-        let row = NSStackView(views: [picker, pickerButton])
+        let row = NSStackView(views: [picker, toggle])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 6
-        row.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
-        row.translatesAutoresizingMaskIntoConstraints = false
-
-        controls.material = .hudWindow
-        controls.blendingMode = .withinWindow
-        controls.state = .active
-        controls.wantsLayer = true
-        controls.layer?.cornerRadius = 8
+        controls.contentView = row
+        controls.spacing = 6
         controls.translatesAutoresizingMaskIntoConstraints = false
-        controls.addSubview(row)
         addSubview(controls)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: controls.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: controls.trailingAnchor),
-            row.topAnchor.constraint(equalTo: controls.topAnchor),
-            row.bottomAnchor.constraint(equalTo: controls.bottomAnchor),
             controls.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             controls.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
         ])
     }
 
-    @objc private func togglePicker() {
-        picker.isHidden = !pickerButton.isSelected(forSegment: 0)
+    @objc private func togglePicker(_ sender: NSButton) {
+        picker.isHidden = sender.state == .off
     }
 
-    @objc private func pickLayout() {
-        choose(picker.selectedSegment)
+    @objc private func pickLayout(_ sender: NSButton) {
+        choose(sender.tag)
     }
 
     /// The layout's zones drawn small, in the window's shape, as a template image.
     private func thumbnail(_ l: Layout) -> NSImage {
-        let h = 18.0
-        let w = min(max(h * bounds.width / max(bounds.height, 1), 12), 40)
+        let h = 16.0
+        let w = min(max(h * bounds.width / max(bounds.height, 1), 10), 30)
         let sx = w / bounds.width, sy = h / bounds.height
         let image = NSImage(size: NSSize(width: w, height: h), flipped: true) { _ in
             NSColor.black.setFill()
@@ -175,13 +172,26 @@ final class PlayerWall: NSView {
         return image
     }
 
+    // runs inside layout(): buttons are only added or removed when the count changes, since
+    // changing subviews there asks for another layout pass
     private func refreshPicker() {
-        picker.segmentCount = layouts.count
-        for (i, l) in layouts.enumerated() {
-            picker.setImage(thumbnail(l), forSegment: i)
-            picker.setWidth(0, forSegment: i)
+        let buttons = picker.arrangedSubviews.compactMap { $0 as? NSButton }
+        if buttons.count != layouts.count {
+            for b in buttons { b.removeFromSuperview() }
+            for i in layouts.indices {
+                let b = glassButton(image: nil, action: #selector(pickLayout(_:)))
+                b.tag = i
+                picker.addArrangedSubview(b)
+            }
         }
-        if index < layouts.count { picker.selectedSegment = index }
+        for case let b as NSButton in picker.arrangedSubviews where b.tag < layouts.count {
+            b.image = thumbnail(layouts[b.tag])
+        }
+        markPicked()
+    }
+
+    private func markPicked() {
+        for case let b as NSButton in picker.arrangedSubviews { b.state = b.tag == index ? .on : .off }
     }
 
     @available(*, unavailable)
@@ -262,7 +272,7 @@ final class PlayerWall: NSView {
         current = (layouts[index].sig, layouts[index].kind)
         defaults.set(current?.sig, forKey: "sig")
         defaults.set(current?.kind, forKey: "kind")
-        picker.selectedSegment = index
+        markPicked()
         apply()
     }
 
