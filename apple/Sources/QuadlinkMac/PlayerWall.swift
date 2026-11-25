@@ -159,7 +159,10 @@ final class PlayerWall: NSView {
         overlay.string = layouts.isEmpty
             ? " \(size) · nothing fits \(Int(minWidth)) pt: press [ or hide a slot "
             : " layout \(index + 1) of \(layouts.count) · \(size) · min \(Int(minWidth)) pt\(muted ? " · muted" : "") · H hides "
-        overlay.frame = CGRect(x: 12, y: 12, width: 420, height: 20)
+        // sized to its text, so a longer status is never cut off
+        let text = (overlay.string as? String) ?? ""
+        let width = (text as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)]).width
+        overlay.frame = CGRect(x: 12, y: 12, width: min(ceil(width) + 4, bounds.width - 24), height: 20)
         CATransaction.commit()
     }
 

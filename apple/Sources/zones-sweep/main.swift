@@ -38,7 +38,8 @@ for minW in [320.0, 420, 480] {
                     let s = c.streams
                     if s.count != c.count || c.count > n { fail("stream count matches", at) }
                     for r in s {
-                        if r.w < minW - 0.5, !(c.count == n && list.filter({ $0.count == n }).count == 1) {
+                        let fallback = list.filter { $0.count == n }.allSatisfy { $0.streams.contains { $0.w < minW - 0.5 } }
+                        if r.w < minW - 0.5, !(c.count == n && fallback) {
                             fail("only the all-streams fallback goes below the min width", at)
                         }
                         if abs(r.w / r.h - aspect) > 0.01 { fail("every stream is 16:9", at) }

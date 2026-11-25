@@ -41,12 +41,17 @@ public struct LayoutOptions: Sendable {
     /// 0 favours equal streams, 1 one large stream; only orders layouts of equal primary size.
     public var bias: Double
     public var limit: Int
+    /// How many layouts of all streams to offer when none meets the minimum width.
+    public var fallbacks: Int
 
-    public init(minWidth: Double = 480, fewerGain: Double = 1.25, bias: Double = 0.7, limit: Int = 12) {
+    public init(
+        minWidth: Double = 480, fewerGain: Double = 1.25, bias: Double = 0.7, limit: Int = 12, fallbacks: Int = 2
+    ) {
         self.minWidth = minWidth
         self.fewerGain = fewerGain
         self.bias = bias
         self.limit = limit
+        self.fallbacks = fallbacks
     }
 }
 
@@ -190,10 +195,18 @@ func sameLayout(_ a: [Rect], _ b: [Rect], tolerance t: Double) -> Bool {
     }
 }
 
+// largest primary first; more streams, then the score, order equal primaries
+func byPrimary(_ a: Layout, _ b: Layout) -> Bool {
+    if a.primary < b.primary * same * same { return false }
+    if b.primary < a.primary * same * same { return true }
+    if a.count != b.count { return a.count > b.count }
+    return a.score > b.score
+}
+
 /// The layouts worth offering for a window, largest primary first.
 ///
-/// A layout with all `count` streams is always offered, below the minimum width if nothing else
-/// fits. A layout showing fewer streams is offered only when its primary is `fewerGain` times
+/// A layout with all `count` streams is always offered: below the minimum width, the best
+/// `fallbacks` of them, if nothing else fits. A layout showing fewer streams is offered only when its primary is `fewerGain` times
 /// wider than every layout showing more of them.
 public func rank(width W: Double, height H: Double, count n: Int, options o: LayoutOptions = .init()) -> [Layout] {
     guard n > 0, W > 0, H > 0 else { return [] }
@@ -201,27 +214,24 @@ public func rank(width W: Double, height H: Double, count n: Int, options o: Lay
     var bestMore = 0.0
     for k in stride(from: n, through: 1, by: -1) {
         var found = candidates(width: W, height: H, count: k, options: o)
-        // every view offers all n streams: when none meets the min width, the layout of all n
-        // whose smallest stream is widest
+        // every view offers all n streams: when none meets the min width, the best `fallbacks` of
+        // them by the usual order, largest primary first
         if k == n, found.isEmpty {
             var any = o
             any.minWidth = 0
-            var best: Layout?
-            for c in candidates(width: W, height: H, count: n, options: any) {
-                let narrowest = c.streams.map(\.w).min()!
-                if best == nil || narrowest > best!.streams.map(\.w).min()! { best = c }
+            // several trees tile the same layout, so the picks skip repeats
+            let tolerance = 0.03 * max(W, H)
+            for c in candidates(width: W, height: H, count: n, options: any).sorted(by: byPrimary) {
+                let mine = canonical(c.streams)
+                if found.contains(where: { sameLayout(mine, canonical($0.streams), tolerance: tolerance) }) { continue }
+                found.append(c)
+                if found.count == o.fallbacks { break }
             }
-            found = best.map { [$0] } ?? []
         }
         all += found.filter { k == n || $0.primary >= bestMore * o.fewerGain * o.fewerGain }
         bestMore = max(bestMore, found.map(\.primary).max() ?? 0)
     }
-    let order = all.sorted { a, b in
-        if a.primary < b.primary * same * same { return false }
-        if b.primary < a.primary * same * same { return true }
-        if a.count != b.count { return a.count > b.count }
-        return a.score > b.score
-    }
+    let order = all.sorted(by: byPrimary)
     var out: [Layout] = []
     var seen: [[Rect]] = []
     // a layout within 3% of a better-ranked one, stream by stream, is the same layout
