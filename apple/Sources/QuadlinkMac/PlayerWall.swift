@@ -8,6 +8,8 @@ final class Tile {
     let player = AVPlayer()
     let layer: AVPlayerLayer
     let label = CATextLayer()
+    /// Small frames of this tile for the ambient colours; replaced with each new item.
+    private(set) var output: AVPlayerItemVideoOutput?
     private var observers: [NSObjectProtocol] = []
     private var status: NSKeyValueObservation?
 
@@ -34,6 +36,13 @@ final class Tile {
     func restart() {
         observers.forEach(NotificationCenter.default.removeObserver)
         let item = AVPlayerItem(url: url)
+        let out = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: Ambient.sampleSize.width,
+            kCVPixelBufferHeightKey as String: Ambient.sampleSize.height,
+        ])
+        item.add(out)
+        output = out
         observers = [
             NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main
@@ -68,6 +77,8 @@ final class PlayerWall: NSView {
     private let controls = NSGlassEffectView()
     private let picker = NSSegmentedControl()
     private let divider = NSBox()
+    private let ambient = Ambient()
+    private var ambientTimer: Timer?
     private let defaults = UserDefaults.standard
 
     private var order: [Int]
@@ -96,8 +107,16 @@ final class PlayerWall: NSView {
         videos.frame = bounds
         videos.autoresizingMask = [.width, .height]
         addSubview(videos)
+        // the ambient blur is a Core Image filter, which a layer-backed view must allow
+        videos.layerUsesCoreImageFilters = true
+        videos.layer?.addSublayer(ambient.layer)
         for t in tiles { videos.layer?.addSublayer(t.layer) }
         setUpControls()
+        // four samples a second is enough for colours that blend over a second
+        ambientTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.ambient.sample(Dictionary(uniqueKeysWithValues: self.tiles.compactMap { t in t.output.map { (t.slot, $0) } }))
+        }
     }
 
     private static let capsuleHeight = 40.0
@@ -255,6 +274,7 @@ final class PlayerWall: NSView {
             t.layer.frame = f
             t.label.frame = CGRect(x: 8, y: f.height - 26, width: 24, height: 18)
         }
+        ambient.layout(placed: placed, in: bounds)
         CATransaction.commit()
     }
 
