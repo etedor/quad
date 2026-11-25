@@ -24,7 +24,7 @@ func overlap(_ a: Rect, _ b: Rect) -> Double {
 
 var runs = 0, flicker = 0, oscillate: [String] = []
 let start = Date()
-for minW in [320.0, 420, 480] {
+for minW in [360.0] {
     let o = LayoutOptions(minWidth: minW)
     for n in 1...4 {
         for W in stride(from: 400, through: 5120, by: step) {

@@ -29,20 +29,14 @@ public struct Layout: Sendable {
     public let coverage: Double
     /// The share of the window left empty beside rows of streams.
     public let side: Double
-    public let score: Double
 }
 
 public struct LayoutOptions: Sendable {
     /// No stream may be narrower than this, in points.
     public var minWidth: Double
-    /// 0 favours equal streams, 1 one large stream; only orders layouts of equal primary size.
-    public var bias: Double
-    public var limit: Int
 
-    public init(minWidth: Double = 360, bias: Double = 0.7, limit: Int = 12) {
+    public init(minWidth: Double = 360) {
         self.minWidth = minWidth
-        self.bias = bias
-        self.limit = limit
     }
 }
 
@@ -137,16 +131,12 @@ func measure(_ streams: [Rect], sig: String, kind: String?, width W: Double, hei
     let areas = streams.map(\.area)
     let biggest = areas.max()!, total = areas.reduce(0, +)
     let coverage = total / (W * H)
-    let evenness = areas.min()! / biggest
     let primary = biggest / (W * H)
     let large = areas.filter { $0 >= biggest * same * same }.count
     let side = sideWaste(streams, width: W, height: H)
-    // primary size orders the list; this only orders layouts of equal primary
-    let score = (1 - o.bias) * coverage * (0.5 + 0.5 * evenness)
-        + o.bias * (primary + 0.01 * coverage) - 0.05 * side
     return Layout(
         streams: streams, sig: sig, kind: kind ?? "\(streams.count) streams, \(large) large", count: streams.count,
-        large: large, primary: primary, coverage: coverage, side: side, score: score
+        large: large, primary: primary, coverage: coverage, side: side
     )
 }
 
@@ -170,20 +160,20 @@ public func fullWidth(width W: Double, height H: Double, count n: Int, options o
 }
 
 func candidates(width W: Double, height H: Double, count n: Int, options o: LayoutOptions) -> [Layout] {
-    var scored: [Layout] = []
+    var found: [Layout] = []
     for tree in trees(n) {
         let w = min(W, H * tree.aspect), h = w / tree.aspect
         var streams: [Rect] = []
         place(tree, x: (W - w) / 2, y: (H - h) / 2, w: w, into: &streams)
         guard streams.map(\.w).min()! >= o.minWidth, sizeClasses(streams) <= 2, smallsAfterLarge(streams)
         else { continue }
-        scored.append(measure(streams, sig: tree.sig, kind: nil, width: W, height: H, options: o))
+        found.append(measure(streams, sig: tree.sig, kind: nil, width: W, height: H, options: o))
     }
     // when a layout fits two or more streams at the best primary size, one with a single large
     // stream gives up a full-size view for small ones
-    let best = scored.map(\.primary).max() ?? 0
-    if scored.contains(where: { $0.primary >= best * same * same && $0.large >= 2 }) {
-        scored.removeAll { $0.large < 2 }
+    let best = found.map(\.primary).max() ?? 0
+    if found.contains(where: { $0.primary >= best * same * same && $0.large >= 2 }) {
+        found.removeAll { $0.large < 2 }
     }
     // a layout whose every stream, largest to smallest, is no bigger than another layout's has
     // nothing to offer over it
@@ -196,8 +186,7 @@ func candidates(width W: Double, height H: Double, count n: Int, options o: Layo
         if zip(p, q).contains(where: { $0 > $1 / same }) { return true }
         return a.side < b.side - 0.01
     }
-    let kept = scored.filter { c in !scored.contains { $0.sig != c.sig && dominates($0, c) } }
-    return kept.sorted { $0.score > $1.score }
+    return found.filter { c in !found.contains { $0.sig != c.sig && dominates($0, c) } }
 }
 
 func canonical(_ streams: [Rect]) -> [Rect] {
@@ -213,12 +202,14 @@ func sameLayout(_ a: [Rect], _ b: [Rect], tolerance t: Double) -> Bool {
     }
 }
 
-// largest primary first; more streams, then the score, order equal primaries
+// largest primary first; equal primaries go to more streams, then more of the window covered,
+// then fewer bars at the sides
 func byPrimary(_ a: Layout, _ b: Layout) -> Bool {
     if a.primary < b.primary * same * same { return false }
     if b.primary < a.primary * same * same { return true }
     if a.count != b.count { return a.count > b.count }
-    return a.score > b.score
+    if abs(a.coverage - b.coverage) > 0.001 { return a.coverage > b.coverage }
+    return a.side < b.side
 }
 
 /// Whether some layout of all `count` streams keeps every stream at the minimum width or wider.
@@ -277,8 +268,8 @@ public func rank(width W: Double, height H: Double, count n: Int, options o: Lay
     let order = (all + (represented ? [] : [full])).sorted(by: byPrimary)
     var out: [Layout] = []
     var seen: [[Rect]] = represented ? [] : [canonical(full.streams)]
-    // a layout within 3% of a better-ranked one, stream by stream, is the same layout
-    let tolerance = 0.03 * max(W, H)
+    // different trees can tile the same layout; their rectangles differ by float noise only
+    let tolerance = 1.0
     for c in order {
         if c.sig == "full" {
             out.append(c)
@@ -289,10 +280,7 @@ public func rank(width W: Double, height H: Double, count n: Int, options o: Lay
         seen.append(mine)
         out.append(c)
     }
-    // the full-width option shows all n streams and ranks near the top; the cap still keeps it
-    var kept = Array(out.prefix(o.limit))
-    if !represented, !kept.contains(where: { $0.sig == "full" }) { kept[kept.count - 1] = full }
-    return kept
+    return out
 }
 
 /// Indices of a layout's streams in slot order: largest first, then top to bottom, left to right.
