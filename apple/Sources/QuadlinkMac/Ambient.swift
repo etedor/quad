@@ -12,15 +12,11 @@ final class Ambient {
     /// Frames are pulled this small: an edge average needs no detail, and the scaling is the
     /// decoder's work, not ours.
     static let sampleSize = (width: 64, height: 36)
-    private static let brightness = 0.85
-    // averaging pulls colours toward grey; this much saturation puts some back
-    private static let saturation = 1.6
+    private static let brightness = 0.35
     private static let blend = 1.0
     private static let segments = 6
-    // the share of the picture, inward from an edge, whose average colours that edge's band
-    private static let depth = 0.2
-    // the band holds its colour this far out from the video before fading to black
-    private static let hold = 0.3
+    // pixel rows or columns along an edge that make up its colour
+    private static let depth = 4
 
     enum Edge { case top, bottom, left, right }
 
@@ -70,8 +66,7 @@ final class Ambient {
         var layers: [CAGradientLayer] = []
         for i in 0..<n {
             let g = CAGradientLayer()
-            g.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.black.cgColor]
-            g.locations = [0, NSNumber(value: Self.hold), 1]
+            g.colors = [NSColor.black.cgColor, NSColor.black.cgColor]
             switch edge {
             case .top, .bottom:
                 let w = region.width / Double(n)
@@ -109,7 +104,7 @@ final class Ambient {
             }
             guard let buf = frames[band.slot] else { continue }
             for (i, color) in Self.edgeColors(buf, band.edge, count: Self.segments).enumerated() {
-                band.layers[i].colors = [color, color, NSColor.black.cgColor]
+                band.layers[i].colors = [color, NSColor.black.cgColor]
             }
         }
         CATransaction.commit()
@@ -124,13 +119,11 @@ final class Ambient {
         let row = CVPixelBufferGetBytesPerRow(buffer)
         let px = base.assumingMemoryBound(to: UInt8.self)
         let along = edge == .top || edge == .bottom ? w : h
-        let across = edge == .top || edge == .bottom ? h : w
-        let rows = max(1, Int(Double(across) * depth))
         return (0..<count).map { i in
             let a0 = along * i / count, a1 = max(a0 + 1, along * (i + 1) / count)
             var r = 0, g = 0, b = 0, n = 0
             for a in a0..<a1 {
-                for d in 0..<rows {
+                for d in 0..<min(depth, edge == .top || edge == .bottom ? h : w) {
                     let (x, y): (Int, Int)
                     switch edge {
                     case .top: (x, y) = (a, d)
@@ -142,12 +135,8 @@ final class Ambient {
                     b += Int(p[0]); g += Int(p[1]); r += Int(p[2]); n += 1
                 }
             }
-            let k = 1 / 255 / Double(max(n, 1))
-            let avg = NSColor(srgbRed: Double(r) * k, green: Double(g) * k, blue: Double(b) * k, alpha: 1)
-            return NSColor(
-                hue: avg.hueComponent, saturation: min(1, avg.saturationComponent * saturation),
-                brightness: avg.brightnessComponent * brightness, alpha: 1
-            ).cgColor
+            let k = brightness / 255 / Double(max(n, 1))
+            return CGColor(srgbRed: Double(r) * k, green: Double(g) * k, blue: Double(b) * k, alpha: 1)
         }
     }
 }
