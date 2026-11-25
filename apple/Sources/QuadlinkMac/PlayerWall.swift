@@ -40,13 +40,20 @@ final class Tile {
         label.cornerRadius = 3
         label.alignmentMode = .center
         layer.addSublayer(label)
-        spill.opacity = 0.4
+        spill.opacity = 0.7
         spillImage.contentsGravity = .resize
         spill.addSublayer(spillImage)
-        if let blur = CIFilter(name: "CIGaussianBlur") {
-            blur.setValue(Self.spillBlur, forKey: kCIInputRadiusKey)
-            spill.filters = [blur]
+        // blurring averages a picture toward grey and its whites dominate; saturation brings the
+        // hue back and the tone curve squeezes brightness into a band, so colour carries the light
+        let blur = CIFilter(name: "CIGaussianBlur")!
+        blur.setValue(Self.spillBlur, forKey: kCIInputRadiusKey)
+        let color = CIFilter(name: "CIColorControls")!
+        color.setValue(1.8, forKey: kCIInputSaturationKey)
+        let tone = CIFilter(name: "CIToneCurve")!
+        for (i, (x, y)) in [(0.0, 0.0), (0.25, 0.3), (0.5, 0.44), (0.75, 0.54), (1.0, 0.6)].enumerated() {
+            tone.setValue(CIVector(x: x, y: y), forKey: "inputPoint\(i)")
         }
+        spill.filters = [blur, color, tone]
         restart()
     }
 
