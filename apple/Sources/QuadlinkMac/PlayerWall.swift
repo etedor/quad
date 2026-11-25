@@ -48,6 +48,9 @@ final class Tile {
         restart()
     }
 
+    /// The tile's light as a `lightGrid` of packed sRGB colours, row by row from the top.
+    private(set) var light: [UInt32] = []
+
     /// Moves the spill to the newest frame, cross-fading over a second; no new frame, no change.
     func refreshSpill() {
         guard let out = output else { return }
@@ -55,26 +58,26 @@ final class Tile {
         guard out.hasNewPixelBuffer(forItemTime: t),
               let buf = out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil)
         else { return }
-        let image = Self.light(buf)
+        light = Self.light(buf)
         CATransaction.begin()
         CATransaction.setAnimationDuration(1)
-        spillImage.contents = image
+        spillImage.contents = Self.image(light, width: Self.lightGrid.columns, height: Self.lightGrid.rows)
         CATransaction.commit()
     }
 
     // the frame is averaged to this grid of colours before the colour treatment, since averaging
     // after it would pull the colours back toward grey
-    private static let lightGrid = (columns: 16, rows: 9)
+    static let lightGrid = (columns: 16, rows: 9)
     // saturation lost to averaging, put back; brightness squeezed into a band, so hue carries the
     // light and dark and bright pictures light alike
     private static let saturation = 1.5
     private static let brightness = (floor: 0.28, range: 0.32)
 
     /// The frame as a small grid of averaged colours, each more saturated, at an even brightness.
-    private static func light(_ buffer: CVPixelBuffer) -> CGImage? {
+    private static func light(_ buffer: CVPixelBuffer) -> [UInt32] {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return [] }
         let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
         let row = CVPixelBufferGetBytesPerRow(buffer)
         let px = base.assumingMemoryBound(to: UInt8.self)
@@ -99,9 +102,15 @@ final class Tile {
                     | UInt32(out.greenComponent * 255) << 8 | UInt32(out.blueComponent * 255)
             }
         }
-        return cells.withUnsafeMutableBytes { raw in
+        return cells
+    }
+
+    /// Packed opaque sRGB colours, row by row from the top, as an image.
+    static func image(_ cells: [UInt32], width w: Int, height h: Int) -> CGImage? {
+        var data = cells
+        return data.withUnsafeMutableBytes { raw in
             CGContext(
-                data: raw.baseAddress, width: gw, height: gh, bitsPerComponent: 8, bytesPerRow: gw * 4,
+                data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
             )?.makeImage()
@@ -163,6 +172,7 @@ final class PlayerWall: NSView {
     private let picker = NSSegmentedControl()
     private let divider = NSBox()
     private var spillTimer: Timer?
+    private let wash = Wash()
     private let defaults = UserDefaults.standard
 
     private var order: [Int]
@@ -194,13 +204,18 @@ final class PlayerWall: NSView {
         // the spill's blur is a Core Image filter, which a layer-backed view must allow
         videos.layerUsesCoreImageFilters = true
         // all spills sit below all tiles, so no tile's light falls on another tile
+        videos.layer?.addSublayer(wash.layer)
         for t in tiles { videos.layer?.addSublayer(t.spill) }
         for t in tiles { videos.layer?.addSublayer(t.layer) }
         setUpControls()
         // four frames a second is enough for light that cross-fades over a second; common modes
         // keep it running while the window is being resized
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-            for t in self?.tiles ?? [] where !t.spill.isHidden { t.refreshSpill() }
+            guard let self else { return }
+            for t in self.tiles where !t.spill.isHidden { t.refreshSpill() }
+            self.wash.update(self.placements().compactMap { p in
+                self.tiles.first { $0.slot == p.slot }.map { (p.frame, $0.light) }
+            }, in: self.bounds)
         }
         RunLoop.main.add(timer, forMode: .common)
         spillTimer = timer
@@ -364,6 +379,7 @@ final class PlayerWall: NSView {
             t.placeSpill(around: f)
             t.label.frame = CGRect(x: 8, y: f.height - 26, width: 24, height: 18)
         }
+        wash.layer.frame = bounds
         CATransaction.commit()
     }
 
