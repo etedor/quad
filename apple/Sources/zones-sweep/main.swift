@@ -60,8 +60,8 @@ for minW in [320.0, 420, 480] {
                         fail("sorted by primary size, largest first", at)
                     }
                     if c.count < n,
-                       list.contains(where: { $0.count > c.count && c.primary < $0.primary * 1.5625 * same }) {
-                        fail("fewer streams only for a primary 25% wider", at)
+                       list.contains(where: { $0.count > c.count && c.primary <= $0.primary / (same * same) }) {
+                        fail("fewer streams only for a bigger primary", at)
                     }
                 }
                 let kinds = list.map(\.kind).joined(separator: "|")

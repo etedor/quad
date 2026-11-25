@@ -35,9 +35,6 @@ public struct Layout: Sendable {
 public struct LayoutOptions: Sendable {
     /// No stream may be narrower than this, in points.
     public var minWidth: Double
-    /// A layout hiding streams must make its primary this many times wider than every layout
-    /// showing more of them.
-    public var fewerGain: Double
     /// 0 favours equal streams, 1 one large stream; only orders layouts of equal primary size.
     public var bias: Double
     public var limit: Int
@@ -45,10 +42,9 @@ public struct LayoutOptions: Sendable {
     public var fallbacks: Int
 
     public init(
-        minWidth: Double = 360, fewerGain: Double = 1.25, bias: Double = 0.7, limit: Int = 12, fallbacks: Int = 2
+        minWidth: Double = 360, bias: Double = 0.7, limit: Int = 12, fallbacks: Int = 2
     ) {
         self.minWidth = minWidth
-        self.fewerGain = fewerGain
         self.bias = bias
         self.limit = limit
         self.fallbacks = fallbacks
@@ -235,7 +231,7 @@ func byPrimary(_ a: Layout, _ b: Layout) -> Bool {
 /// A layout with all `count` streams is always offered: below the minimum width, if nothing else
 /// fits, the best `fallbacks` of them plus the one of equal streams with the widest streams. The
 /// full-width option (see `fullWidth`) is always offered too. A layout showing fewer streams is
-/// offered only when its primary is `fewerGain` times wider than every layout showing more of them.
+/// offered only when its primary is bigger than every layout showing more of them.
 public func rank(width W: Double, height H: Double, count n: Int, options o: LayoutOptions = .init()) -> [Layout] {
     guard n > 0, W > 0, H > 0 else { return [] }
     var all: [Layout] = []
@@ -266,7 +262,7 @@ public func rank(width W: Double, height H: Double, count n: Int, options o: Lay
             }
             if let e = equal, fresh(e) { found.append(e) }
         }
-        all += found.filter { k == n || $0.primary >= bestMore * o.fewerGain * o.fewerGain }
+        all += found.filter { k == n || $0.primary > bestMore / (same * same) }
         bestMore = max(bestMore, found.map(\.primary).max() ?? 0)
     }
     // the full-width option is always offered, in place of any layout of the same geometry
