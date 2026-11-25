@@ -205,8 +205,8 @@ func byPrimary(_ a: Layout, _ b: Layout) -> Bool {
 
 /// The layouts worth offering for a window, largest primary first.
 ///
-/// A layout with all `count` streams is always offered: below the minimum width, the best
-/// `fallbacks` of them, if nothing else fits. A layout showing fewer streams is offered only when its primary is `fewerGain` times
+/// A layout with all `count` streams is always offered: below the minimum width, if nothing else
+/// fits, the best `fallbacks` of them plus the one of equal streams with the widest streams. A layout showing fewer streams is offered only when its primary is `fewerGain` times
 /// wider than every layout showing more of them.
 public func rank(width W: Double, height H: Double, count n: Int, options o: LayoutOptions = .init()) -> [Layout] {
     guard n > 0, W > 0, H > 0 else { return [] }
@@ -221,12 +221,20 @@ public func rank(width W: Double, height H: Double, count n: Int, options o: Lay
             any.minWidth = 0
             // several trees tile the same layout, so the picks skip repeats
             let tolerance = 0.03 * max(W, H)
-            for c in candidates(width: W, height: H, count: n, options: any).sorted(by: byPrimary) {
-                let mine = canonical(c.streams)
-                if found.contains(where: { sameLayout(mine, canonical($0.streams), tolerance: tolerance) }) { continue }
+            func fresh(_ c: Layout) -> Bool {
+                !found.contains { sameLayout(canonical(c.streams), canonical($0.streams), tolerance: tolerance) }
+            }
+            let all = candidates(width: W, height: H, count: n, options: any).sorted(by: byPrimary)
+            for c in all where fresh(c) {
                 found.append(c)
                 if found.count == o.fallbacks { break }
             }
+            // and the layout of n equal streams with the widest streams, for the most even view
+            var equal: Layout?
+            for c in all where c.large == n {
+                if equal == nil || c.streams[0].w > equal!.streams[0].w { equal = c }
+            }
+            if let e = equal, fresh(e) { found.append(e) }
         }
         all += found.filter { k == n || $0.primary >= bestMore * o.fewerGain * o.fewerGain }
         bestMore = max(bestMore, found.map(\.primary).max() ?? 0)
