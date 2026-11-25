@@ -91,6 +91,22 @@ final class Tile {
     }
 
     // the relay keeps every playlist live, so a fresh item resumes at its live edge
+    private var shown = true
+
+    /// Plays the tile or stops it entirely: a tile off screen neither downloads nor decodes. It
+    /// comes back with a fresh item, which the relay starts at its live edge.
+    func setShown(_ on: Bool) {
+        guard on != shown else { return }
+        shown = on
+        if on {
+            restart()
+        } else {
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            player.replaceCurrentItem(with: nil)
+        }
+    }
+
     func restart() {
         observers.forEach(NotificationCenter.default.removeObserver)
         let item = AVPlayerItem(url: url)
@@ -322,19 +338,31 @@ final class PlayerWall: NSView {
         let shown = placements()
         let placed = Dictionary(uniqueKeysWithValues: shown.map { ($0.slot, $0.frame) })
         let audible = muted ? nil : shown.first?.slot
+        // glow is drawn only where it can be seen: beside a tile that touches a bar. Glow hidden
+        // behind tiles still makes macOS composite the window on the GPU every frame, where with
+        // none the videos go to the display hardware at almost no cost.
+        let box = placed.values.reduce(placed.values.first ?? .zero) { $0.union($1) }
+        let bars = (
+            top: bounds.maxY - box.maxY > 1, bottom: box.minY - bounds.minY > 1,
+            left: box.minX - bounds.minX > 1, right: bounds.maxX - box.maxX > 1
+        )
+        wash.isHidden = !(bars.top || bars.bottom || bars.left || bars.right)
         for t in tiles {
             t.setAudible(t.slot == audible)
+            t.setShown(placed[t.slot] != nil)
             guard let f = placed[t.slot] else {
                 t.layer.isHidden = true
                 t.spill.isHidden = true
                 t.washVideo.isHidden = true
                 continue
             }
+            let lit = (bars.top && f.maxY >= box.maxY - 1) || (bars.bottom && f.minY <= box.minY + 1)
+                || (bars.left && f.minX <= box.minX + 1) || (bars.right && f.maxX >= box.maxX - 1)
             t.layer.isHidden = false
             t.layer.frame = f
-            t.spill.isHidden = false
+            t.spill.isHidden = !lit
             t.placeSpill(around: f)
-            t.washVideo.isHidden = false
+            t.washVideo.isHidden = !lit
             let reach = f.insetBy(dx: -f.width * (Tile.washScale - 1) / 2, dy: -f.height * (Tile.washScale - 1) / 2)
             t.washVideo.frame = reach.offsetBy(dx: Self.washBlur * 2, dy: Self.washBlur * 2)
             t.label.frame = CGRect(x: 8, y: f.height - 26, width: 24, height: 18)
