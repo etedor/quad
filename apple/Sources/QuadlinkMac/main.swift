@@ -16,7 +16,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.titlebarAppearsTransparent = true
         window.backgroundColor = .black
         window.contentView = wall
-        window.setFrameAutosaveName("Quadlink")
+        // the benchmark needs the same window every run, not the one saved from use
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--size"), i + 2 < args.count,
+           let w = Double(args[i + 1]), let h = Double(args[i + 2]) {
+            window.setContentSize(NSSize(width: w, height: h))
+            window.center()
+        } else {
+            window.setFrameAutosaveName("Quadlink")
+        }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(wall)
         NSApp.activate(ignoringOtherApps: true)

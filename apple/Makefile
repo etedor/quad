@@ -1,7 +1,7 @@
 CONFIG ?= debug
 APP := build/Quadlink.app
 
-.PHONY: app run sweep clean
+.PHONY: app run sweep bench bench-accept clean
 
 # an ad hoc signature is enough for a build that never leaves this Mac
 app:
@@ -17,6 +17,13 @@ run: app
 sweep:
 	swift build -c release --product zones-sweep
 	.build/release/zones-sweep $(STEP)
+
+bench:
+	python3 bench/bench.py
+
+bench-accept:
+	@test -n "$(REASON)" || { echo 'set REASON="why the baseline moves"'; exit 1; }
+	python3 bench/bench.py --accept "$(REASON)"
 
 clean:
 	rm -rf .build build
