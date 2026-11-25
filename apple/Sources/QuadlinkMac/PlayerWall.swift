@@ -110,6 +110,8 @@ final class Tile {
     func restart() {
         observers.forEach(NotificationCenter.default.removeObserver)
         let item = AVPlayerItem(url: url)
+        // spatial audio processing costs a few percent of a core on the audio thread
+        item.allowedAudioSpatializationFormats = []
         observers = [
             NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main
