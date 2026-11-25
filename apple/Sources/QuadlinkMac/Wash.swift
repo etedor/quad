@@ -38,24 +38,35 @@ final class Wash {
                 }
             }
         }
+        // a normalised blur, done as rows then columns: the colours and a mask of which cells are
+        // lit are blurred alike, and each cell's colour is the ratio, so empty cells borrow from
+        // their lit neighbours without darkening
         let reach = Int(Self.sigma * 3)
-        var cells = [UInt32](repeating: 0xFF00_0000, count: w * h)
-        for y in 0..<h {
-            for x in 0..<w {
-                var acc = SIMD3<Double>(0, 0, 0), total = 0.0
-                for j in max(0, y - reach)...min(h - 1, y + reach) {
-                    for i in max(0, x - reach)...min(w - 1, x + reach) {
-                        guard let c = lit[j * w + i] else { continue }
-                        let d2 = Double((i - x) * (i - x) + (j - y) * (j - y))
-                        let k = exp(-d2 / (2 * Self.sigma * Self.sigma))
-                        acc += c * k
-                        total += k
+        let kernel = (-reach...reach).map { exp(-Double($0 * $0) / (2 * Self.sigma * Self.sigma)) }
+        var color = lit.map { $0 ?? SIMD3(0, 0, 0) }
+        var mask = lit.map { $0 == nil ? 0.0 : 1.0 }
+        for horizontal in [true, false] {
+            var c2 = color, m2 = mask
+            for y in 0..<h {
+                for x in 0..<w {
+                    var acc = SIMD3<Double>(0, 0, 0), total = 0.0
+                    for (o, k) in zip(-reach...reach, kernel) {
+                        let (i, j) = horizontal ? (x + o, y) : (x, y + o)
+                        guard i >= 0, i < w, j >= 0, j < h else { continue }
+                        acc += color[j * w + i] * k
+                        total += mask[j * w + i] * k
                     }
+                    c2[y * w + x] = acc
+                    m2[y * w + x] = total
                 }
-                guard total > 1e-6 else { continue }
-                let c = acc / total
-                cells[y * w + x] = 0xFF00_0000 | UInt32(c.x) << 16 | UInt32(c.y) << 8 | UInt32(c.z)
             }
+            color = c2
+            mask = m2
+        }
+        var cells = [UInt32](repeating: 0xFF00_0000, count: w * h)
+        for i in 0..<(w * h) where mask[i] > 1e-6 {
+            let c = color[i] / mask[i]
+            cells[i] = 0xFF00_0000 | UInt32(min(255, c.x)) << 16 | UInt32(min(255, c.y)) << 8 | UInt32(min(255, c.z))
         }
         CATransaction.begin()
         CATransaction.setAnimationDuration(1)
