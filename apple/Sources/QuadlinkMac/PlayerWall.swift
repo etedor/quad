@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import VideoToolbox
 import Zones
 
 /// One of Quadlink's four tiles: a player that rebuilds itself on a stall, as QuadStream does.
@@ -8,7 +9,19 @@ final class Tile {
     let player = AVPlayer()
     let layer: AVPlayerLayer
     let label = CATextLayer()
+    /// The tile's own picture behind it, enlarged, blurred and dimmed, so its colours spill into
+    /// the bars around it like light.
+    let spill = CALayer()
+    // the picture sits inside the spill with room around it, since a blur stops at its layer's edge
+    private let spillImage = CALayer()
+    /// Tiny frames of this tile for the spill; replaced with each new item.
+    private var output: AVPlayerItemVideoOutput?
     private var observers: [NSObjectProtocol] = []
+
+    static let spillScale = 1.3
+    private static let spillBlur = 80.0
+    // frames are pulled this small: the blur leaves no detail, and the decoder does the scaling
+    private static let spillSize = (width: 64, height: 36)
     private var status: NSKeyValueObservation?
 
     var url: URL { URL(string: "https://quadlink.et42.net/streams/ll/\(slot)")! }
@@ -27,13 +40,51 @@ final class Tile {
         label.cornerRadius = 3
         label.alignmentMode = .center
         layer.addSublayer(label)
+        spill.opacity = 0.4
+        spillImage.contentsGravity = .resize
+        spill.addSublayer(spillImage)
+        if let blur = CIFilter(name: "CIGaussianBlur") {
+            blur.setValue(Self.spillBlur, forKey: kCIInputRadiusKey)
+            spill.filters = [blur]
+        }
         restart()
+    }
+
+    /// Moves the spill to the newest frame, cross-fading over a second; no new frame, no change.
+    func refreshSpill() {
+        guard let out = output else { return }
+        let t = out.itemTime(forHostTime: CACurrentMediaTime())
+        guard out.hasNewPixelBuffer(forItemTime: t),
+              let buf = out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil)
+        else { return }
+        var image: CGImage?
+        VTCreateCGImageFromCVPixelBuffer(buf, options: nil, imageOut: &image)
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(1)
+        spillImage.contents = image
+        CATransaction.commit()
+    }
+
+    /// Places the spill around the tile's frame: the picture at `spillScale`, centred, with room
+    /// for the blur on every side.
+    func placeSpill(around f: NSRect) {
+        let picture = f.insetBy(dx: -f.width * (Self.spillScale - 1) / 2, dy: -f.height * (Self.spillScale - 1) / 2)
+        let margin = Self.spillBlur * 2
+        spill.frame = picture.insetBy(dx: -margin, dy: -margin)
+        spillImage.frame = CGRect(x: margin, y: margin, width: picture.width, height: picture.height)
     }
 
     // the relay keeps every playlist live, so a fresh item resumes at its live edge
     func restart() {
         observers.forEach(NotificationCenter.default.removeObserver)
         let item = AVPlayerItem(url: url)
+        let out = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: Self.spillSize.width,
+            kCVPixelBufferHeightKey as String: Self.spillSize.height,
+        ])
+        item.add(out)
+        output = out
         observers = [
             NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main
@@ -68,6 +119,7 @@ final class PlayerWall: NSView {
     private let controls = NSGlassEffectView()
     private let picker = NSSegmentedControl()
     private let divider = NSBox()
+    private var spillTimer: Timer?
     private let defaults = UserDefaults.standard
 
     private var order: [Int]
@@ -96,8 +148,19 @@ final class PlayerWall: NSView {
         videos.frame = bounds
         videos.autoresizingMask = [.width, .height]
         addSubview(videos)
+        // the spill's blur is a Core Image filter, which a layer-backed view must allow
+        videos.layerUsesCoreImageFilters = true
+        // all spills sit below all tiles, so no tile's light falls on another tile
+        for t in tiles { videos.layer?.addSublayer(t.spill) }
         for t in tiles { videos.layer?.addSublayer(t.layer) }
         setUpControls()
+        // four frames a second is enough for light that cross-fades over a second; common modes
+        // keep it running while the window is being resized
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            for t in self?.tiles ?? [] where !t.spill.isHidden { t.refreshSpill() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        spillTimer = timer
     }
 
     private static let capsuleHeight = 40.0
@@ -249,10 +312,13 @@ final class PlayerWall: NSView {
             t.player.isMuted = t.slot != audible
             guard let f = placed[t.slot] else {
                 t.layer.isHidden = true
+                t.spill.isHidden = true
                 continue
             }
             t.layer.isHidden = false
             t.layer.frame = f
+            t.spill.isHidden = false
+            t.placeSpill(around: f)
             t.label.frame = CGRect(x: 8, y: f.height - 26, width: 24, height: 18)
         }
         CATransaction.commit()
