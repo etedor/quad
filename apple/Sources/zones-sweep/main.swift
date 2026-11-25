@@ -33,14 +33,14 @@ for minW in [320.0, 420, 480] {
                 let list = rank(width: w, height: h, count: n, options: o)
                 runs += 1
                 let at = "\(W)x\(H) n=\(n) minW=\(Int(minW))"
-                let fits = min(w, h * aspect) >= minW
-                if fits && list.isEmpty { fail("a layout exists whenever one stream fits", at) }
-                if !fits && !list.isEmpty { fail("no layout when no stream fits", at) }
+                if !list.contains(where: { $0.count == n }) { fail("a layout shows all streams", at) }
                 for (i, c) in list.enumerated() {
                     let s = c.streams
                     if s.count != c.count || c.count > n { fail("stream count matches", at) }
                     for r in s {
-                        if r.w < minW - 0.5 { fail("every stream meets the min width", at) }
+                        if r.w < minW - 0.5, !(c.count == n && list.filter({ $0.count == n }).count == 1) {
+                            fail("only the all-streams fallback goes below the min width", at)
+                        }
                         if abs(r.w / r.h - aspect) > 0.01 { fail("every stream is 16:9", at) }
                         if r.x < -0.5 || r.y < -0.5 || r.x + r.w > w + 0.5 || r.y + r.h > h + 0.5 {
                             fail("streams stay inside the window", at)

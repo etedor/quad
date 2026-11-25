@@ -192,16 +192,29 @@ func sameLayout(_ a: [Rect], _ b: [Rect], tolerance t: Double) -> Bool {
 
 /// The layouts worth offering for a window, largest primary first.
 ///
-/// All `count` streams first; a layout showing fewer streams is offered only when its primary is
-/// `fewerGain` times wider than every layout showing more of them.
+/// A layout with all `count` streams is always offered, below the minimum width if nothing else
+/// fits. A layout showing fewer streams is offered only when its primary is `fewerGain` times
+/// wider than every layout showing more of them.
 public func rank(width W: Double, height H: Double, count n: Int, options o: LayoutOptions = .init()) -> [Layout] {
     guard n > 0, W > 0, H > 0 else { return [] }
     var all: [Layout] = []
     var bestMore = 0.0
     for k in stride(from: n, through: 1, by: -1) {
-        let group = candidates(width: W, height: H, count: k, options: o)
-        all += group.filter { k == n || $0.primary >= bestMore * o.fewerGain * o.fewerGain }
-        bestMore = max(bestMore, group.map(\.primary).max() ?? 0)
+        var found = candidates(width: W, height: H, count: k, options: o)
+        // every view offers all n streams: when none meets the min width, the layout of all n
+        // whose smallest stream is widest
+        if k == n, found.isEmpty {
+            var any = o
+            any.minWidth = 0
+            var best: Layout?
+            for c in candidates(width: W, height: H, count: n, options: any) {
+                let narrowest = c.streams.map(\.w).min()!
+                if best == nil || narrowest > best!.streams.map(\.w).min()! { best = c }
+            }
+            found = best.map { [$0] } ?? []
+        }
+        all += found.filter { k == n || $0.primary >= bestMore * o.fewerGain * o.fewerGain }
+        bestMore = max(bestMore, found.map(\.primary).max() ?? 0)
     }
     let order = all.sorted { a, b in
         if a.primary < b.primary * same * same { return false }
@@ -218,9 +231,13 @@ public func rank(width W: Double, height H: Double, count n: Int, options o: Lay
         if seen.contains(where: { sameLayout(mine, $0, tolerance: tolerance) }) { continue }
         seen.append(mine)
         out.append(c)
-        if out.count >= o.limit { break }
     }
-    return out
+    // the cap keeps a layout of all n streams, which tends to rank last
+    var kept = Array(out.prefix(o.limit))
+    if !kept.contains(where: { $0.count == n }), let allShown = out.first(where: { $0.count == n }), !kept.isEmpty {
+        kept[kept.count - 1] = allShown
+    }
+    return kept
 }
 
 /// Indices of a layout's streams in slot order: largest first, then top to bottom, left to right.
