@@ -56,12 +56,11 @@ final class Tile {
 ///
 /// The layouts button (top right) pops out one segment per layout · drag a tile onto another to
 /// rearrange · click a smaller tile to promote it · 1–4 hide or show a slot · [ ] change the
-/// minimum width · M mutes · H toggles the overlay.
+/// minimum width · M mutes.
 ///
 /// Audio follows the primary tile: the largest, which promoting a tile moves.
 final class PlayerWall: NSView {
     private let tiles = (1...4).map(Tile.init)
-    private let overlay = CATextLayer()
     // the players draw into their own subview, so the controls added after it stay on top
     private let videos = NSView()
     // one capsule of Liquid Glass, as Finder's view switcher: the toggle, and the layouts as a
@@ -99,13 +98,6 @@ final class PlayerWall: NSView {
         addSubview(videos)
         for t in tiles { videos.layer?.addSublayer(t.layer) }
         setUpControls()
-        overlay.fontSize = 12
-        overlay.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-        overlay.foregroundColor = NSColor.white.withAlphaComponent(0.85).cgColor
-        overlay.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor
-        overlay.cornerRadius = 4
-        overlay.isHidden = defaults.bool(forKey: "overlayHidden")
-        videos.layer?.addSublayer(overlay)
     }
 
     private static let capsuleHeight = 40.0
@@ -206,7 +198,6 @@ final class PlayerWall: NSView {
 
     override func viewDidChangeBackingProperties() {
         let scale = window?.backingScaleFactor ?? 2
-        overlay.contentsScale = scale
         for t in tiles { t.label.contentsScale = scale }
     }
 
@@ -260,14 +251,6 @@ final class PlayerWall: NSView {
             t.layer.frame = f
             t.label.frame = CGRect(x: 8, y: f.height - 26, width: 24, height: 18)
         }
-        let size = "\(Int(bounds.width))×\(Int(bounds.height)) pt"
-        overlay.string = layouts.isEmpty
-            ? " \(size) · nothing fits \(Int(minWidth)) pt: press [ or hide a slot "
-            : " layout \(index + 1) of \(layouts.count) · \(size) · min \(Int(minWidth)) pt\(muted ? " · muted" : "") · H hides "
-        // sized to its text, so a longer status is never cut off
-        let text = (overlay.string as? String) ?? ""
-        let width = (text as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)]).width
-        overlay.frame = CGRect(x: 12, y: 12, width: min(ceil(width) + 4, bounds.width - 24), height: 20)
         CATransaction.commit()
     }
 
@@ -316,9 +299,6 @@ final class PlayerWall: NSView {
             muted.toggle()
             defaults.set(muted, forKey: "muted")
             apply()
-        case (_, "h"), (_, "H"):
-            overlay.isHidden.toggle()
-            defaults.set(overlay.isHidden, forKey: "overlayHidden")
         case (_, "["), (_, "]"):
             minWidth = max(240, minWidth + (event.charactersIgnoringModifiers == "]" ? 20 : -20))
             defaults.set(minWidth, forKey: "minWidth")
