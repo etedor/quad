@@ -64,10 +64,11 @@ final class PlayerWall: NSView {
     private let overlay = CATextLayer()
     // the players draw into their own subview, so the controls added after it stay on top
     private let videos = NSView()
-    // Liquid Glass: the toggle and the layout buttons share one size, so opening the row moves
-    // nothing, and one container lets neighbouring glass blend
-    private let controls = NSGlassEffectContainerView()
-    private let picker = NSStackView()
+    // one capsule of Liquid Glass, as Finder's view switcher: the toggle, and the layouts as a
+    // segmented control that opens beside it; the capsule's height is fixed, so it only widens
+    private let controls = NSGlassEffectView()
+    private let picker = NSSegmentedControl()
+    private let divider = NSBox()
     private let defaults = UserDefaults.standard
 
     private var order: [Int]
@@ -107,41 +108,44 @@ final class PlayerWall: NSView {
         videos.layer?.addSublayer(overlay)
     }
 
-    private static let buttonSize = NSSize(width: 44, height: 32)
-
-    private func glassButton(image: NSImage?, action: Selector) -> NSButton {
-        let b = NSButton(image: image ?? NSImage(), target: self, action: action)
-        b.bezelStyle = .glass
-        b.setButtonType(.pushOnPushOff)
-        b.controlSize = .large
-        b.imagePosition = .imageOnly
-        b.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            b.widthAnchor.constraint(equalToConstant: Self.buttonSize.width),
-            b.heightAnchor.constraint(equalToConstant: Self.buttonSize.height),
-        ])
-        return b
-    }
+    private static let capsuleHeight = 40.0
 
     private func setUpControls() {
-        let toggle = glassButton(
-            image: NSImage(systemSymbolName: "rectangle.split.2x2", accessibilityDescription: "Layouts"),
-            action: #selector(togglePicker)
+        let toggle = NSButton(
+            image: NSImage(systemSymbolName: "rectangle.split.2x2", accessibilityDescription: "Layouts")!,
+            target: self, action: #selector(togglePicker(_:))
         )
+        toggle.isBordered = false
+        toggle.setButtonType(.pushOnPushOff)
+        toggle.contentTintColor = .labelColor
         toggle.toolTip = "Layouts"
-        picker.orientation = .horizontal
-        picker.spacing = 6
+        toggle.symbolConfiguration = .init(pointSize: 15, weight: .regular)
+
+        picker.trackingMode = .selectOne
+        picker.segmentStyle = .automatic
+        picker.controlSize = .large
+        picker.target = self
+        picker.action = #selector(pickLayout)
         picker.isHidden = true
 
-        let row = NSStackView(views: [picker, toggle])
+        // the divider sets the toggle apart from the choices, as Finder sets apart its last view
+        divider.boxType = .separator
+        divider.isHidden = true
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.heightAnchor.constraint(equalToConstant: 22).isActive = true
+
+        let row = NSStackView(views: [picker, divider, toggle])
         row.orientation = .horizontal
         row.alignment = .centerY
-        row.spacing = 6
+        row.spacing = 10
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+
         controls.contentView = row
-        controls.spacing = 6
+        controls.cornerRadius = Self.capsuleHeight / 2
         controls.translatesAutoresizingMaskIntoConstraints = false
         addSubview(controls)
         NSLayoutConstraint.activate([
+            controls.heightAnchor.constraint(equalToConstant: Self.capsuleHeight),
             controls.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             controls.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
         ])
@@ -149,10 +153,12 @@ final class PlayerWall: NSView {
 
     @objc private func togglePicker(_ sender: NSButton) {
         picker.isHidden = sender.state == .off
+        divider.isHidden = picker.isHidden
+        sender.contentTintColor = sender.state == .on ? .controlAccentColor : .labelColor
     }
 
-    @objc private func pickLayout(_ sender: NSButton) {
-        choose(sender.tag)
+    @objc private func pickLayout() {
+        choose(picker.selectedSegment)
     }
 
     /// The layout's zones drawn small, in the window's shape, as a template image.
@@ -172,26 +178,17 @@ final class PlayerWall: NSView {
         return image
     }
 
-    // runs inside layout(): buttons are only added or removed when the count changes, since
-    // changing subviews there asks for another layout pass
     private func refreshPicker() {
-        let buttons = picker.arrangedSubviews.compactMap { $0 as? NSButton }
-        if buttons.count != layouts.count {
-            for b in buttons { b.removeFromSuperview() }
-            for i in layouts.indices {
-                let b = glassButton(image: nil, action: #selector(pickLayout(_:)))
-                b.tag = i
-                picker.addArrangedSubview(b)
-            }
-        }
-        for case let b as NSButton in picker.arrangedSubviews where b.tag < layouts.count {
-            b.image = thumbnail(layouts[b.tag])
+        if picker.segmentCount != layouts.count { picker.segmentCount = layouts.count }
+        for (i, l) in layouts.enumerated() {
+            picker.setImage(thumbnail(l), forSegment: i)
+            picker.setWidth(44, forSegment: i)
         }
         markPicked()
     }
 
     private func markPicked() {
-        for case let b as NSButton in picker.arrangedSubviews { b.state = b.tag == index ? .on : .off }
+        if index < layouts.count { picker.selectedSegment = index }
     }
 
     @available(*, unavailable)
