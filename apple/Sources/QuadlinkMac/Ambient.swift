@@ -12,17 +12,10 @@ final class Ambient {
 
     /// Frames are pulled this small: an edge's colours need no detail, and the decoder scales.
     static let sampleSize = (width: 64, height: 36)
-    // brightness is squeezed into this band, so hue and saturation carry the glow and dark and
-    // bright pictures glow alike
-    private static let brightness = (floor: 0.28, range: 0.32)
+    private static let brightness = 0.7
     // averaging pulls colours toward grey; this much saturation puts some back
-    private static let saturation = 1.5
+    private static let saturation = 1.6
     private static let blend = 1.0
-    // each sample moves the glow this share of the way to the new colours, so flashes fade out
-    private static let follow = 0.3
-    // smoothing along a bar, as a share of its length: wide, so the glow tracks the picture's
-    // broad colours rather than its detail
-    private static let spread = 0.12
     // one colour sample per this many points along a bar
     private static let spacing = 24.0
     // the share of the picture, inward from an edge, whose colours light that edge's bar
@@ -43,11 +36,7 @@ final class Ambient {
 
     private var bars: [Bar] = []
     // the last colours sampled from each stream's edges, kept when a stream has no new frame
-    private var cache: [String: [RGB]] = [:]
-    // each bar's glow as last drawn, which new samples move toward
-    private var shown: [Int: [RGB]] = [:]
-
-    struct RGB { var r, g, b: Double }
+    private var cache: [String: [CGColor]] = [:]
 
     init() {
         layer.masksToBounds = true
@@ -58,7 +47,6 @@ final class Ambient {
     func layout(placed: [Int: NSRect], in bounds: NSRect) {
         layer.sublayers?.forEach { $0.removeFromSuperlayer() }
         bars = []
-        shown = [:]
         layer.frame = bounds
         guard !placed.isEmpty, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let box = placed.values.reduce(placed.values.first!) { $0.union($1) }
@@ -114,9 +102,9 @@ final class Ambient {
         }
         CATransaction.begin()
         CATransaction.setAnimationDuration(Self.blend)
-        for (b, bar) in bars.enumerated() {
+        for bar in bars {
             let n = max(2, Int(bar.length / Self.spacing))
-            var raw = [RGB?](repeating: nil, count: n)
+            var pixels = [UInt32](repeating: 0xFF00_0000, count: n)
             for span in bar.spans {
                 let count = max(2, Int(span.length / Self.spacing))
                 let key = "\(span.slot)-\(bar.edge)"
@@ -125,44 +113,13 @@ final class Ambient {
                 for i in 0..<n {
                     let at = (Double(i) + 0.5) * bar.length / Double(n)
                     guard at >= span.from, at < span.from + span.length else { continue }
-                    raw[i] = colors[min(count - 1, Int((at - span.from) / span.length * Double(count)))]
+                    let c = colors[min(count - 1, Int((at - span.from) / span.length * Double(count)))]
+                    pixels[i] = Self.pack(c)
                 }
             }
-            let target = Self.smooth(raw, sigma: max(1.5, Double(n) * Self.spread))
-            let prev = shown[b] ?? target
-            let next = zip(prev, target).map { p, t in
-                RGB(r: p.r + (t.r - p.r) * Self.follow, g: p.g + (t.g - p.g) * Self.follow, b: p.b + (t.b - p.b) * Self.follow)
-            }
-            shown[b] = next
-            bar.layer.contents = Self.image(next.map(Self.glow), vertical: bar.edge == .left || bar.edge == .right)
+            bar.layer.contents = Self.image(pixels, vertical: bar.edge == .left || bar.edge == .right)
         }
         CATransaction.commit()
-    }
-
-    /// A gaussian blur along the strip; positions with no stream beside them borrow from their
-    /// neighbours instead of pulling the glow toward black.
-    private static func smooth(_ raw: [RGB?], sigma: Double) -> [RGB] {
-        let reach = Int(sigma * 3)
-        return raw.indices.map { i in
-            var acc = RGB(r: 0, g: 0, b: 0), total = 0.0
-            for j in max(0, i - reach)...min(raw.count - 1, i + reach) {
-                guard let c = raw[j] else { continue }
-                let w = exp(-Double((j - i) * (j - i)) / (2 * sigma * sigma))
-                acc.r += c.r * w; acc.g += c.g * w; acc.b += c.b * w; total += w
-            }
-            return total > 0 ? RGB(r: acc.r / total, g: acc.g / total, b: acc.b / total) : RGB(r: 0, g: 0, b: 0)
-        }
-    }
-
-    /// The glow for an averaged picture colour: its hue, more saturated, at an even brightness.
-    private static func glow(_ c: RGB) -> UInt32 {
-        let avg = NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1)
-        let out = NSColor(
-            hue: avg.hueComponent, saturation: min(1, avg.saturationComponent * saturation),
-            brightness: brightness.floor + brightness.range * avg.brightnessComponent, alpha: 1
-        ).usingColorSpace(.sRGB)!
-        let r = UInt32(out.redComponent * 255), g = UInt32(out.greenComponent * 255), b = UInt32(out.blueComponent * 255)
-        return 0xFF00_0000 | r << 16 | g << 8 | b
     }
 
     /// A one-pixel strip of colours, along x for top and bottom bars and down y for side bars.
@@ -178,9 +135,16 @@ final class Ambient {
         }
     }
 
-    /// Average colours of `count` segments along one edge of a BGRA frame, in reading order: left
-    /// to right, or top to bottom.
-    static func edgeColors(_ buffer: CVPixelBuffer, _ edge: Edge, count: Int) -> [RGB] {
+    private static func pack(_ c: CGColor) -> UInt32 {
+        let comps = c.components ?? [0, 0, 0, 1]
+        let r = UInt32(max(0, min(1, comps[0])) * 255), g = UInt32(max(0, min(1, comps[1])) * 255)
+        let b = UInt32(max(0, min(1, comps[2])) * 255)
+        return 0xFF00_0000 | r << 16 | g << 8 | b
+    }
+
+    /// Average colours of `count` segments along one edge of a BGRA frame, dimmed and saturated,
+    /// in reading order: left to right, or top to bottom.
+    static func edgeColors(_ buffer: CVPixelBuffer, _ edge: Edge, count: Int) -> [CGColor] {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(buffer) else { return [] }
@@ -207,7 +171,11 @@ final class Ambient {
                 }
             }
             let k = 1 / 255 / Double(max(n, 1))
-            return RGB(r: Double(r) * k, g: Double(g) * k, b: Double(b) * k)
+            let avg = NSColor(srgbRed: Double(r) * k, green: Double(g) * k, blue: Double(b) * k, alpha: 1)
+            return NSColor(
+                hue: avg.hueComponent, saturation: min(1, avg.saturationComponent * saturation),
+                brightness: avg.brightnessComponent * brightness, alpha: 1
+            ).usingColorSpace(.sRGB)!.cgColor
         }
     }
 }
