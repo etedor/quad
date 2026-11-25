@@ -34,7 +34,11 @@ for minW in [320.0, 420, 480] {
                 runs += 1
                 let at = "\(W)x\(H) n=\(n) minW=\(Int(minW))"
                 if !list.contains(where: { $0.count == n }) { fail("a layout shows all streams", at) }
-                if list.filter({ $0.sig == "full" }).count != 1 { fail("the full-width option is offered once", at) }
+                let fullPrimary = fullWidth(width: w, height: h, count: n, options: o).primary
+                if !list.contains(where: { $0.count == n && $0.primary >= fullPrimary * same * same }) {
+                    fail("all streams at the full-width primary are offered", at)
+                }
+                if list.filter({ $0.sig == "full" }).count > 1 { fail("the full-width option is offered once", at) }
                 for (i, c) in list.enumerated() {
                     let s = c.streams
                     if s.count != c.count || c.count > n { fail("stream count matches", at) }

@@ -229,8 +229,9 @@ func byPrimary(_ a: Layout, _ b: Layout) -> Bool {
 /// The layouts worth offering for a window, largest primary first.
 ///
 /// A layout with all `count` streams is always offered: below the minimum width, if nothing else
-/// fits, the best `fallbacks` of them plus the one of equal streams with the widest streams. The
-/// full-width option (see `fullWidth`) is always offered too. A layout showing fewer streams is
+/// fits, the best `fallbacks` of them plus the one of equal streams with the widest streams. A
+/// layout of all streams at the full-width primary is always offered: one that fits the rules if
+/// there is one, else the full-width option (see `fullWidth`). A layout showing fewer streams is
 /// offered only when its primary is bigger than every layout showing more of them.
 public func rank(width W: Double, height H: Double, count n: Int, options o: LayoutOptions = .init()) -> [Layout] {
     guard n > 0, W > 0, H > 0 else { return [] }
@@ -265,10 +266,13 @@ public func rank(width W: Double, height H: Double, count n: Int, options o: Lay
         all += found.filter { k == n || $0.primary > bestMore / (same * same) }
         bestMore = max(bestMore, found.map(\.primary).max() ?? 0)
     }
-    // the full-width option is always offered, in place of any layout of the same geometry
-    let order = (all + [full]).sorted(by: byPrimary)
+    // a layout of all n streams already at the full-width primary is the full-width option, and
+    // it keeps the rule against small streams where two large fit; the row of small streams
+    // under one primary joins only when no such layout exists
+    let represented = all.contains { $0.count == n && $0.primary >= full.primary * same * same }
+    let order = (all + (represented ? [] : [full])).sorted(by: byPrimary)
     var out: [Layout] = []
-    var seen: [[Rect]] = [canonical(full.streams)]
+    var seen: [[Rect]] = represented ? [] : [canonical(full.streams)]
     // a layout within 3% of a better-ranked one, stream by stream, is the same layout
     let tolerance = 0.03 * max(W, H)
     for c in order {
@@ -283,7 +287,7 @@ public func rank(width W: Double, height H: Double, count n: Int, options o: Lay
     }
     // the full-width option shows all n streams and ranks near the top; the cap still keeps it
     var kept = Array(out.prefix(o.limit))
-    if !kept.contains(where: { $0.sig == "full" }) { kept[kept.count - 1] = full }
+    if !represented, !kept.contains(where: { $0.sig == "full" }) { kept[kept.count - 1] = full }
     return kept
 }
 
