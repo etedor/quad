@@ -54,13 +54,19 @@ final class Tile {
 
 /// The window's content: Quadlink's tiles arranged by the ranked layouts for its size.
 ///
-/// ← → cycle layouts · drag a tile onto another to rearrange · click a smaller tile to promote it ·
-/// 1–4 hide or show a slot · [ ] change the minimum width · M mutes · H toggles the overlay.
+/// The layouts button (top right) pops out one segment per layout · drag a tile onto another to
+/// rearrange · click a smaller tile to promote it · 1–4 hide or show a slot · [ ] change the
+/// minimum width · M mutes · H toggles the overlay.
 ///
 /// Audio follows the primary tile: the largest, which promoting a tile moves.
 final class PlayerWall: NSView {
     private let tiles = (1...4).map(Tile.init)
     private let overlay = CATextLayer()
+    // the players draw into their own subview, so the controls added after it stay on top
+    private let videos = NSView()
+    private let picker = NSSegmentedControl()
+    private let pickerButton = NSButton()
+    private let controls = NSVisualEffectView()
     private let defaults = UserDefaults.standard
 
     private var order: [Int]
@@ -85,14 +91,91 @@ final class PlayerWall: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
-        for t in tiles { layer?.addSublayer(t.layer) }
+        videos.wantsLayer = true
+        videos.frame = bounds
+        videos.autoresizingMask = [.width, .height]
+        addSubview(videos)
+        for t in tiles { videos.layer?.addSublayer(t.layer) }
+        setUpControls()
         overlay.fontSize = 12
         overlay.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         overlay.foregroundColor = NSColor.white.withAlphaComponent(0.85).cgColor
         overlay.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor
         overlay.cornerRadius = 4
         overlay.isHidden = defaults.bool(forKey: "overlayHidden")
-        layer?.addSublayer(overlay)
+        videos.layer?.addSublayer(overlay)
+    }
+
+    private func setUpControls() {
+        picker.segmentStyle = .separated
+        picker.trackingMode = .selectOne
+        picker.target = self
+        picker.action = #selector(pickLayout)
+        picker.isHidden = true
+
+        pickerButton.bezelStyle = .accessoryBarAction
+        pickerButton.isBordered = false
+        pickerButton.image = NSImage(systemSymbolName: "rectangle.split.2x2", accessibilityDescription: "Layouts")
+        pickerButton.toolTip = "Layouts"
+        pickerButton.target = self
+        pickerButton.action = #selector(togglePicker)
+
+        let row = NSStackView(views: [picker, pickerButton])
+        row.orientation = .horizontal
+        row.spacing = 6
+        row.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        controls.material = .hudWindow
+        controls.blendingMode = .withinWindow
+        controls.state = .active
+        controls.wantsLayer = true
+        controls.layer?.cornerRadius = 8
+        controls.translatesAutoresizingMaskIntoConstraints = false
+        controls.addSubview(row)
+        addSubview(controls)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: controls.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: controls.trailingAnchor),
+            row.topAnchor.constraint(equalTo: controls.topAnchor),
+            row.bottomAnchor.constraint(equalTo: controls.bottomAnchor),
+            controls.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            controls.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+        ])
+    }
+
+    @objc private func togglePicker() {
+        picker.isHidden.toggle()
+    }
+
+    @objc private func pickLayout() {
+        choose(picker.selectedSegment)
+    }
+
+    /// The layout's zones drawn small, in the window's shape, as a template image.
+    private func thumbnail(_ l: Layout) -> NSImage {
+        let h = 18.0
+        let w = min(max(h * bounds.width / max(bounds.height, 1), 12), 40)
+        let sx = w / bounds.width, sy = h / bounds.height
+        let image = NSImage(size: NSSize(width: w, height: h), flipped: true) { _ in
+            NSColor.black.setFill()
+            for r in l.streams {
+                let rect = NSRect(x: r.x * sx, y: r.y * sy, width: r.w * sx, height: r.h * sy).insetBy(dx: 0.6, dy: 0.6)
+                NSBezierPath(roundedRect: rect, xRadius: 1.2, yRadius: 1.2).fill()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    private func refreshPicker() {
+        picker.segmentCount = layouts.count
+        for (i, l) in layouts.enumerated() {
+            picker.setImage(thumbnail(l), forSegment: i)
+            picker.setWidth(0, forSegment: i)
+        }
+        if index < layouts.count { picker.selectedSegment = index }
     }
 
     @available(*, unavailable)
@@ -124,6 +207,7 @@ final class PlayerWall: NSView {
         } else {
             index = 0
         }
+        refreshPicker()
         apply()
     }
 
@@ -172,6 +256,7 @@ final class PlayerWall: NSView {
         current = (layouts[index].sig, layouts[index].kind)
         defaults.set(current?.sig, forKey: "sig")
         defaults.set(current?.kind, forKey: "kind")
+        picker.selectedSegment = index
         apply()
     }
 
@@ -206,8 +291,6 @@ final class PlayerWall: NSView {
 
     override func keyDown(with event: NSEvent) {
         switch (event.keyCode, event.charactersIgnoringModifiers ?? "") {
-        case (123, _): choose(index - 1)
-        case (124, _): choose(index + 1)
         case (_, "m"), (_, "M"):
             muted.toggle()
             defaults.set(muted, forKey: "muted")
