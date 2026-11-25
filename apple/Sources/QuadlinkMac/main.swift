@@ -61,17 +61,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.addItem(.separator())
         let mute = view.addItem(withTitle: "Mute", action: #selector(PlayerWall.toggleMute(_:)), keyEquivalent: "m")
         mute.keyEquivalentModifierMask = []
-        let widths = NSMenu(title: "Minimum Width")
-        for w in PlayerWall.widths {
-            widths.addItem(withTitle: "\(Int(w)) pt", action: #selector(PlayerWall.setMinimumWidth(_:)), keyEquivalent: "")
-                .tag = Int(w)
-        }
-        widths.addItem(.separator())
-        widths.addItem(withTitle: "Smaller", action: #selector(PlayerWall.narrowerMinimum(_:)), keyEquivalent: "[")
-            .keyEquivalentModifierMask = []
-        widths.addItem(withTitle: "Larger", action: #selector(PlayerWall.widerMinimum(_:)), keyEquivalent: "]")
-            .keyEquivalentModifierMask = []
-        view.addItem(withTitle: "Minimum Width", action: nil, keyEquivalent: "").submenu = widths
         view.addItem(.separator())
         let full = view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         full.keyEquivalentModifierMask = [.command, .control]

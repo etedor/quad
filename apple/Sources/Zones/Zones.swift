@@ -45,7 +45,7 @@ public struct LayoutOptions: Sendable {
     public var fallbacks: Int
 
     public init(
-        minWidth: Double = 480, fewerGain: Double = 1.25, bias: Double = 0.7, limit: Int = 12, fallbacks: Int = 2
+        minWidth: Double = 360, fewerGain: Double = 1.25, bias: Double = 0.7, limit: Int = 12, fallbacks: Int = 2
     ) {
         self.minWidth = minWidth
         self.fewerGain = fewerGain

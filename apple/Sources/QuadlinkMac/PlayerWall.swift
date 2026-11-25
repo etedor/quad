@@ -55,7 +55,7 @@ final class Tile {
 /// The window's content: Quadlink's tiles arranged by the ranked layouts for its size.
 ///
 /// The layouts button (top right) and the View menu choose a layout; the View menu also shows or
-/// hides slots, mutes and sets the minimum width. Drag a tile onto another to rearrange; click a
+/// hides slots and mutes. Drag a tile onto another to rearrange; click a
 /// smaller tile to promote it.
 ///
 /// Audio follows the primary tile: the largest, which promoting a tile moves.
@@ -72,7 +72,8 @@ final class PlayerWall: NSView {
 
     private var order: [Int]
     private var hiddenSlots: Set<Int>
-    private var minWidth: Double
+    // the smallest stream still worth watching on these displays, in points
+    private let minWidth = 360.0
     private var current: (sig: String, kind: String)?
     private var layouts: [Layout] = []
     private var index = 0
@@ -84,7 +85,6 @@ final class PlayerWall: NSView {
         let saved = defaults.array(forKey: "order") as? [Int] ?? []
         order = Set(saved) == [1, 2, 3, 4] ? saved : [1, 2, 3, 4]
         hiddenSlots = Set(defaults.array(forKey: "hidden") as? [Int] ?? [])
-        minWidth = defaults.object(forKey: "minWidth") as? Double ?? 480
         muted = defaults.bool(forKey: "muted")
         if let sig = defaults.string(forKey: "sig"), let kind = defaults.string(forKey: "kind") {
             current = (sig, kind)
@@ -295,8 +295,6 @@ final class PlayerWall: NSView {
 
     // the View menu's actions; each reaches this view through the responder chain
 
-    static let widths: [Double] = [320, 360, 400, 480, 560, 640, 720]
-
     @objc func chooseLayout(_ sender: NSMenuItem) { choose(sender.tag) }
 
     @objc func toggleSlot(_ sender: NSMenuItem) {
@@ -310,16 +308,6 @@ final class PlayerWall: NSView {
         muted.toggle()
         defaults.set(muted, forKey: "muted")
         apply()
-    }
-
-    @objc func setMinimumWidth(_ sender: NSMenuItem) { setMinWidth(Double(sender.tag)) }
-    @objc func narrowerMinimum(_: Any?) { setMinWidth(minWidth - 20) }
-    @objc func widerMinimum(_: Any?) { setMinWidth(minWidth + 20) }
-
-    private func setMinWidth(_ w: Double) {
-        minWidth = max(240, w)
-        defaults.set(minWidth, forKey: "minWidth")
-        recompute()
     }
 
     /// "1 large, 3 small", "4 equal" and so on: what a layout offers, for its menu item.
@@ -337,8 +325,6 @@ extension PlayerWall: NSMenuItemValidation, NSMenuDelegate {
             item.state = hiddenSlots.contains(item.tag) ? .off : .on
         case #selector(toggleMute(_:)):
             item.state = muted ? .on : .off
-        case #selector(setMinimumWidth(_:)):
-            item.state = Double(item.tag) == minWidth ? .on : .off
         case #selector(chooseLayout(_:)):
             item.state = item.tag == index ? .on : .off
         default:
