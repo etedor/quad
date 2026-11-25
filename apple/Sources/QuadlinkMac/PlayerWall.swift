@@ -1,6 +1,5 @@
 import AppKit
 import AVFoundation
-import VideoToolbox
 import Zones
 
 /// One of Quadlink's four tiles: a player that rebuilds itself on a stall, as QuadStream does.
@@ -40,20 +39,12 @@ final class Tile {
         label.cornerRadius = 3
         label.alignmentMode = .center
         layer.addSublayer(label)
-        spill.opacity = 0.7
+        spill.opacity = 0.8
         spillImage.contentsGravity = .resize
         spill.addSublayer(spillImage)
-        // blurring averages a picture toward grey and its whites dominate; saturation brings the
-        // hue back and the tone curve squeezes brightness into a band, so colour carries the light
         let blur = CIFilter(name: "CIGaussianBlur")!
         blur.setValue(Self.spillBlur, forKey: kCIInputRadiusKey)
-        let color = CIFilter(name: "CIColorControls")!
-        color.setValue(1.8, forKey: kCIInputSaturationKey)
-        let tone = CIFilter(name: "CIToneCurve")!
-        for (i, (x, y)) in [(0.0, 0.0), (0.25, 0.3), (0.5, 0.44), (0.75, 0.54), (1.0, 0.6)].enumerated() {
-            tone.setValue(CIVector(x: x, y: y), forKey: "inputPoint\(i)")
-        }
-        spill.filters = [blur, color, tone]
+        spill.filters = [blur]
         restart()
     }
 
@@ -64,12 +55,57 @@ final class Tile {
         guard out.hasNewPixelBuffer(forItemTime: t),
               let buf = out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil)
         else { return }
-        var image: CGImage?
-        VTCreateCGImageFromCVPixelBuffer(buf, options: nil, imageOut: &image)
+        let image = Self.light(buf)
         CATransaction.begin()
         CATransaction.setAnimationDuration(1)
         spillImage.contents = image
         CATransaction.commit()
+    }
+
+    // the frame is averaged to this grid of colours before the colour treatment, since averaging
+    // after it would pull the colours back toward grey
+    private static let lightGrid = (columns: 16, rows: 9)
+    // saturation lost to averaging, put back; brightness squeezed into a band, so hue carries the
+    // light and dark and bright pictures light alike
+    private static let saturation = 1.5
+    private static let brightness = (floor: 0.28, range: 0.32)
+
+    /// The frame as a small grid of averaged colours, each more saturated, at an even brightness.
+    private static func light(_ buffer: CVPixelBuffer) -> CGImage? {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
+        let row = CVPixelBufferGetBytesPerRow(buffer)
+        let px = base.assumingMemoryBound(to: UInt8.self)
+        let (gw, gh) = lightGrid
+        var cells = [UInt32](repeating: 0xFF00_0000, count: gw * gh)
+        for gy in 0..<gh {
+            for gx in 0..<gw {
+                var r = 0, g = 0, b = 0, n = 0
+                for y in (h * gy / gh)..<max(h * gy / gh + 1, h * (gy + 1) / gh) {
+                    for x in (w * gx / gw)..<max(w * gx / gw + 1, w * (gx + 1) / gw) {
+                        let p = px + y * row + x * 4
+                        b += Int(p[0]); g += Int(p[1]); r += Int(p[2]); n += 1
+                    }
+                }
+                let k = 1 / 255 / Double(max(n, 1))
+                let avg = NSColor(srgbRed: Double(r) * k, green: Double(g) * k, blue: Double(b) * k, alpha: 1)
+                let out = NSColor(
+                    hue: avg.hueComponent, saturation: min(1, avg.saturationComponent * saturation),
+                    brightness: brightness.floor + brightness.range * avg.brightnessComponent, alpha: 1
+                ).usingColorSpace(.sRGB)!
+                cells[gy * gw + gx] = 0xFF00_0000 | UInt32(out.redComponent * 255) << 16
+                    | UInt32(out.greenComponent * 255) << 8 | UInt32(out.blueComponent * 255)
+            }
+        }
+        return cells.withUnsafeMutableBytes { raw in
+            CGContext(
+                data: raw.baseAddress, width: gw, height: gh, bitsPerComponent: 8, bytesPerRow: gw * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            )?.makeImage()
+        }
     }
 
     /// Places the spill around the tile's frame: the picture at `spillScale`, centred, with room
