@@ -19,6 +19,9 @@ final class Tile {
     private var observers: [NSObjectProtocol] = []
 
     static let spillScale = 1.3
+    /// Glow layers are drawn and blurred at this many pixels per point, not the screen's: the blur
+    /// leaves no detail, and the GPU's work falls with the square of the scale.
+    static let glowResolution = 0.25
     private static let spillBlur = 80.0
     // the wash reaches this far beyond the tile, so the bars fill with colour instead of fading out
     static let washScale = 2.2
@@ -63,6 +66,8 @@ final class Tile {
         spill.opacity = 0.7
         spill.addSublayer(spillVideo)
         spill.filters = Self.light(blur: Self.spillBlur)
+        spill.shouldRasterize = true
+        spill.rasterizationScale = Self.glowResolution
         restart()
     }
 
@@ -163,6 +168,8 @@ final class PlayerWall: NSView {
         // on another tile
         wash.opacity = 0.35
         wash.filters = Tile.light(blur: Self.washBlur)
+        wash.shouldRasterize = true
+        wash.rasterizationScale = Tile.glowResolution
         for t in tiles { wash.addSublayer(t.washVideo) }
         videos.layer?.addSublayer(wash)
         for t in tiles { videos.layer?.addSublayer(t.spill) }
