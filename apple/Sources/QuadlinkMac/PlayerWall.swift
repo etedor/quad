@@ -161,17 +161,19 @@ final class PlayerWall: NSView {
         choose(picker.selectedSegment)
     }
 
-    /// The layout's arrangement as a template image: the streams stretched to fill one fixed box,
-    /// without the bars around them, so the icon shows the arrangement and not the sizes.
+    /// The layout's arrangement as a template image: the streams scaled as one to fit a fixed box
+    /// and centred in it, without the bars around them, so every stream keeps its 16:9 shape while
+    /// the icon ignores the window's size.
     private func thumbnail(_ l: Layout) -> NSImage {
         let box = NSSize(width: 22, height: 16)
         let x0 = l.streams.map(\.x).min()!, y0 = l.streams.map(\.y).min()!
-        let sx = box.width / (l.streams.map { $0.x + $0.w }.max()! - x0)
-        let sy = box.height / (l.streams.map { $0.y + $0.h }.max()! - y0)
+        let bw = l.streams.map { $0.x + $0.w }.max()! - x0, bh = l.streams.map { $0.y + $0.h }.max()! - y0
+        let scale = min(box.width / bw, box.height / bh)
+        let dx = (box.width - bw * scale) / 2, dy = (box.height - bh * scale) / 2
         let image = NSImage(size: box, flipped: true) { _ in
             NSColor.black.setFill()
             for r in l.streams {
-                let rect = NSRect(x: (r.x - x0) * sx, y: (r.y - y0) * sy, width: r.w * sx, height: r.h * sy)
+                let rect = NSRect(x: dx + (r.x - x0) * scale, y: dy + (r.y - y0) * scale, width: r.w * scale, height: r.h * scale)
                 NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), xRadius: 1.2, yRadius: 1.2).fill()
             }
             return true
