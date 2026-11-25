@@ -161,16 +161,18 @@ final class PlayerWall: NSView {
         choose(picker.selectedSegment)
     }
 
-    /// The layout's zones drawn small, in the window's shape, as a template image.
+    /// The layout's arrangement as a template image: the streams stretched to fill one fixed box,
+    /// without the bars around them, so the icon shows the arrangement and not the sizes.
     private func thumbnail(_ l: Layout) -> NSImage {
-        let h = 16.0
-        let w = min(max(h * bounds.width / max(bounds.height, 1), 10), 30)
-        let sx = w / bounds.width, sy = h / bounds.height
-        let image = NSImage(size: NSSize(width: w, height: h), flipped: true) { _ in
+        let box = NSSize(width: 22, height: 16)
+        let x0 = l.streams.map(\.x).min()!, y0 = l.streams.map(\.y).min()!
+        let sx = box.width / (l.streams.map { $0.x + $0.w }.max()! - x0)
+        let sy = box.height / (l.streams.map { $0.y + $0.h }.max()! - y0)
+        let image = NSImage(size: box, flipped: true) { _ in
             NSColor.black.setFill()
             for r in l.streams {
-                let rect = NSRect(x: r.x * sx, y: r.y * sy, width: r.w * sx, height: r.h * sy).insetBy(dx: 0.6, dy: 0.6)
-                NSBezierPath(roundedRect: rect, xRadius: 1.2, yRadius: 1.2).fill()
+                let rect = NSRect(x: (r.x - x0) * sx, y: (r.y - y0) * sy, width: r.w * sx, height: r.h * sy)
+                NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), xRadius: 1.2, yRadius: 1.2).fill()
             }
             return true
         }
