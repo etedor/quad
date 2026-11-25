@@ -65,7 +65,9 @@ final class PlayerWall: NSView {
     // the players draw into their own subview, so the controls added after it stay on top
     private let videos = NSView()
     private let picker = NSSegmentedControl()
-    private let pickerButton = NSButton()
+    // a one-segment control, so the toggle matches the picker in style and height and the
+    // capsule keeps its height when the picker appears
+    private let pickerButton = NSSegmentedControl()
     private let controls = NSVisualEffectView()
     private let defaults = UserDefaults.standard
 
@@ -113,15 +115,19 @@ final class PlayerWall: NSView {
         picker.action = #selector(pickLayout)
         picker.isHidden = true
 
-        pickerButton.bezelStyle = .accessoryBarAction
-        pickerButton.isBordered = false
-        pickerButton.image = NSImage(systemSymbolName: "rectangle.split.2x2", accessibilityDescription: "Layouts")
-        pickerButton.toolTip = "Layouts"
+        pickerButton.segmentStyle = .separated
+        pickerButton.trackingMode = .selectAny
+        pickerButton.segmentCount = 1
+        pickerButton.setImage(
+            NSImage(systemSymbolName: "rectangle.split.2x2", accessibilityDescription: "Layouts"), forSegment: 0
+        )
+        pickerButton.setToolTip("Layouts", forSegment: 0)
         pickerButton.target = self
         pickerButton.action = #selector(togglePicker)
 
         let row = NSStackView(views: [picker, pickerButton])
         row.orientation = .horizontal
+        row.alignment = .centerY
         row.spacing = 6
         row.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -145,7 +151,7 @@ final class PlayerWall: NSView {
     }
 
     @objc private func togglePicker() {
-        picker.isHidden.toggle()
+        picker.isHidden = !pickerButton.isSelected(forSegment: 0)
     }
 
     @objc private func pickLayout() {
