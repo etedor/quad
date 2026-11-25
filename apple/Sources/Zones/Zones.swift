@@ -38,16 +38,11 @@ public struct LayoutOptions: Sendable {
     /// 0 favours equal streams, 1 one large stream; only orders layouts of equal primary size.
     public var bias: Double
     public var limit: Int
-    /// How many layouts of all streams to offer when none meets the minimum width.
-    public var fallbacks: Int
 
-    public init(
-        minWidth: Double = 360, bias: Double = 0.7, limit: Int = 12, fallbacks: Int = 2
-    ) {
+    public init(minWidth: Double = 360, bias: Double = 0.7, limit: Int = 12) {
         self.minWidth = minWidth
         self.bias = bias
         self.limit = limit
-        self.fallbacks = fallbacks
     }
 }
 
@@ -226,43 +221,52 @@ func byPrimary(_ a: Layout, _ b: Layout) -> Bool {
     return a.score > b.score
 }
 
+/// Whether some layout of all `count` streams keeps every stream at the minimum width or wider.
+public func fitsAll(width W: Double, height H: Double, count n: Int, options o: LayoutOptions = .init()) -> Bool {
+    !candidates(width: W, height: H, count: n, options: o).isEmpty
+}
+
+/// The layouts for a window too small for any layout of all streams at the minimum width: one
+/// stream at full size, the streams in an even grid at whatever size fits (2×2 for four), and the
+/// full-width option if its row of small streams still meets the minimum.
+func smallWindow(width W: Double, height H: Double, count n: Int, options o: LayoutOptions) -> [Layout] {
+    let one = fullWidth(width: W, height: H, count: 1, options: o)
+    var out = [measure(one.streams, sig: "L", kind: nil, width: W, height: H, options: o)]
+    guard n > 1 else { return out }
+    // built directly: among the usual candidates a slightly wider stack would rule the grid out
+    var grid: Layout?
+    for tree in trees(n) where n != 4 || tree.sig == "h(v(L,L),v(L,L))" {
+        let w = min(W, H * tree.aspect), h = w / tree.aspect
+        var streams: [Rect] = []
+        place(tree, x: (W - w) / 2, y: (H - h) / 2, w: w, into: &streams)
+        guard sizeClasses(streams) == 1 else { continue }
+        if grid == nil || streams[0].w > grid!.streams[0].w {
+            grid = measure(streams, sig: tree.sig, kind: nil, width: W, height: H, options: o)
+        }
+    }
+    if let g = grid { out.append(g) }
+    let full = fullWidth(width: W, height: H, count: n, options: o)
+    if full.streams.allSatisfy({ $0.w >= o.minWidth }) { out.append(full) }
+    return out.sorted(by: byPrimary)
+}
+
 /// The layouts worth offering for a window, largest primary first.
 ///
-/// A layout with all `count` streams is always offered: below the minimum width, if nothing else
-/// fits, the best `fallbacks` of them plus the one of equal streams with the widest streams. A
-/// layout of all streams at the full-width primary is always offered: one that fits the rules if
-/// there is one, else the full-width option (see `fullWidth`). A layout showing fewer streams is
-/// offered only when its primary is bigger than every layout showing more of them.
+/// A layout of all streams at the full-width primary is always offered: one that fits the rules
+/// if there is one, else the full-width option (see `fullWidth`). A layout showing fewer streams
+/// is offered only when its primary is bigger than every layout showing more of them. A window
+/// too small for all streams at the minimum width gets `smallWindow` instead.
 public func rank(width W: Double, height H: Double, count n: Int, options o: LayoutOptions = .init()) -> [Layout] {
     guard n > 0, W > 0, H > 0 else { return [] }
+    guard fitsAll(width: W, height: H, count: n, options: o) else {
+        return smallWindow(width: W, height: H, count: n, options: o)
+    }
     var all: [Layout] = []
     // the full-width option shows all n streams, so fewer streams must beat its primary too
     let full = fullWidth(width: W, height: H, count: n, options: o)
     var bestMore = full.primary
     for k in stride(from: n, through: 1, by: -1) {
-        var found = candidates(width: W, height: H, count: k, options: o)
-        // every view offers all n streams: when none meets the min width, the best `fallbacks` of
-        // them by the usual order, largest primary first
-        if k == n, found.isEmpty {
-            var any = o
-            any.minWidth = 0
-            // several trees tile the same layout, so the picks skip repeats
-            let tolerance = 0.03 * max(W, H)
-            func fresh(_ c: Layout) -> Bool {
-                !found.contains { sameLayout(canonical(c.streams), canonical($0.streams), tolerance: tolerance) }
-            }
-            let all = candidates(width: W, height: H, count: n, options: any).sorted(by: byPrimary)
-            for c in all where fresh(c) {
-                found.append(c)
-                if found.count == o.fallbacks { break }
-            }
-            // and the layout of n equal streams with the widest streams, for the most even view
-            var equal: Layout?
-            for c in all where c.large == n {
-                if equal == nil || c.streams[0].w > equal!.streams[0].w { equal = c }
-            }
-            if let e = equal, fresh(e) { found.append(e) }
-        }
+        let found = candidates(width: W, height: H, count: k, options: o)
         all += found.filter { k == n || $0.primary > bestMore / (same * same) }
         bestMore = max(bestMore, found.map(\.primary).max() ?? 0)
     }
