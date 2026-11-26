@@ -5,25 +5,29 @@ import SwiftUI
 /// controls as QuickTime's do.
 struct WindowChrome: NSViewRepresentable {
     var controlsVisible: Bool
-    // onContinuousHover doesn't fire for a window that isn't key; this tracking area does, so the
-    // bar can still reveal while another app (or this sandbox's remote-control layer) holds focus
+    // SwiftUI's hover tracking reports only while the window is key, so an always-active
+    // tracking area also covers an inactive window
     var onPointer: ((CGPoint?) -> Void)?
+    var onButtonsFrame: ((CGRect) -> Void)?
 
     func makeNSView(context _: Context) -> ChromeView {
         let view = ChromeView()
         view.onPointer = onPointer
+        view.onButtonsFrame = onButtonsFrame
         return view
     }
 
     func updateNSView(_ view: ChromeView, context _: Context) {
         view.setButtons(visible: controlsVisible)
         view.onPointer = onPointer
+        view.onButtonsFrame = onButtonsFrame
     }
 }
 
 final class ChromeView: NSView {
     private var configured = false
     var onPointer: ((CGPoint?) -> Void)?
+    var onButtonsFrame: ((CGRect) -> Void)?
     private var pointerArea: NSTrackingArea?
 
     override func viewDidMoveToWindow() {
@@ -46,12 +50,17 @@ final class ChromeView: NSView {
         super.updateTrackingAreas()
         if let pointerArea { removeTrackingArea(pointerArea) }
         let area = NSTrackingArea(
-            rect: bounds,
+            rect: .zero,
             options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
             owner: self
         )
         addTrackingArea(area)
         pointerArea = area
+    }
+
+    override func layout() {
+        super.layout()
+        reportButtonsFrame()
     }
 
     override func mouseMoved(with event: NSEvent) { reportPointer(event) }
@@ -61,6 +70,15 @@ final class ChromeView: NSView {
     private func reportPointer(_ event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         onPointer?(CGPoint(x: p.x, y: bounds.height - p.y))
+    }
+
+    // the buttons' container stays anchored to the top-left corner across a resize, so its
+    // frame in top-left (wall) points is stable even though the window uses bottom-left origin
+    private func reportButtonsFrame() {
+        guard let buttons = window?.standardWindowButton(.closeButton)?.superview else { return }
+        let inWindow = buttons.convert(buttons.bounds, to: nil)
+        let inChrome = convert(inWindow, from: nil)
+        onButtonsFrame?(CGRect(x: inChrome.minX, y: bounds.height - inChrome.maxY, width: inChrome.width, height: inChrome.height))
     }
 
     func setButtons(visible: Bool) {

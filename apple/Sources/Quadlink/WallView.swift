@@ -15,8 +15,9 @@ struct WallView: View {
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
     @State private var lastPointer: CGPoint?
-    @State private var overBar = false
     @State private var barFrame = CGRect.zero
+    @State private var numberFrames: [Int: CGRect] = [:]
+    @State private var buttonsFrame = CGRect.zero
     @State private var menuOpen = false
 
     var body: some View {
@@ -30,6 +31,7 @@ struct WallView: View {
                             .overlay(alignment: .topTrailing) {
                                 TileNumber(model: model, slot: slot)
                                     .frame(width: TileNumber.side, height: TileNumber.side)
+                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("wall")) } action: { numberFrames[slot] = $0 }
                                     .padding()
                                     .opacity(controlsVisible ? 1 : 0)
                                     .allowsHitTesting(controlsVisible)
@@ -49,12 +51,6 @@ struct WallView: View {
                 .allowsHitTesting(controlsVisible)
         }
         .coordinateSpace(.named("wall"))
-        .onContinuousHover(coordinateSpace: .named("wall")) { phase in
-            switch phase {
-            case let .active(p): pointerMoved(to: p)
-            case .ended: pointerMoved(to: nil)
-            }
-        }
         // a menu open from a number or the menu bar keeps the controls up until it closes
         .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in menuOpen = true }
         .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
@@ -75,7 +71,11 @@ struct WallView: View {
             reveal()
         }
         .ignoresSafeArea()
-        .background(WindowChrome(controlsVisible: controlsVisible, onPointer: { pointerMoved(to: $0) }))
+        .background(WindowChrome(
+            controlsVisible: controlsVisible,
+            onPointer: { pointerMoved(to: $0) },
+            onButtonsFrame: { buttonsFrame = $0 }
+        ))
         .onChange(of: model.placements.map(\.slot), initial: true) { sync() }
         .onChange(of: model.heard, initial: true) { sync() }
         .onChange(of: model.size) { sync() }
@@ -96,11 +96,11 @@ struct WallView: View {
         feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame) }
     }
 
-    /// Routes a pointer position from either `onContinuousHover` or `WindowChrome`'s tracking
-    /// area (the one that still fires when the window isn't key) to the same reveal/hide logic.
+    /// Routes a pointer position from `WindowChrome`'s tracking area (the one source that
+    /// fires in every case, including an inactive window) to the reveal/hide logic.
     private func pointerMoved(to p: CGPoint?) {
         guard let p else {
-            overBar = false
+            lastPointer = nil
             hideTask?.cancel()
             if row == nil, !menuOpen { setControls(false) }
             return
@@ -109,18 +109,25 @@ struct WallView: View {
         // the pointer itself moved, so fading controls can't retrigger their own reveal
         guard p != lastPointer else { return }
         lastPointer = p
-        overBar = barFrame.insetBy(dx: -8, dy: -8).contains(p)
         reveal()
     }
 
+    /// Whether the last known pointer position sits on the bar, a tile number, or the window
+    /// buttons, each with the same -8 tolerance as the bar had alone.
+    private var overControls: Bool {
+        guard let p = lastPointer else { return false }
+        let frames = [barFrame, buttonsFrame] + Array(numberFrames.values)
+        return frames.contains { $0.insetBy(dx: -8, dy: -8).contains(p) }
+    }
+
     /// Shows the controls and restarts the countdown to hiding them. An open row or menu, a
-    /// pointer on the bar keeps them up.
+    /// pointer on any control keeps them up.
     private func reveal() {
         setControls(true)
         hideTask?.cancel()
         hideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(Self.idleHide))
-            guard !Task.isCancelled, row == nil, !overBar, !menuOpen else { return }
+            guard !Task.isCancelled, row == nil, !overControls, !menuOpen else { return }
             setControls(false)
         }
     }
