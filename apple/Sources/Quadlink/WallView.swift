@@ -5,13 +5,18 @@ import SwiftUI
 struct WallView: View {
     @Bindable var model: WallModel
     let tiles: [TileModel]
+    @State private var feed = GlowFeed()
 
     var body: some View {
         GeometryReader { geo in
-            ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
-                ForEach(model.placements.map(\.slot), id: \.self) { slot in
-                    PlayerLayerView(player: tiles[slot - 1].player)
-                        .layoutValue(key: SlotKey.self, value: slot)
+            ZStack {
+                // the glow lies under all tiles, so no tile's light falls on another tile
+                GlowView(feed: feed)
+                ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
+                    ForEach(model.placements.map(\.slot), id: \.self) { slot in
+                        PlayerLayerView(player: tiles[slot - 1].player)
+                            .layoutValue(key: SlotKey.self, value: slot)
+                    }
                 }
             }
             .onChange(of: geo.size, initial: true) { _, size in model.resize(to: size) }
@@ -21,6 +26,7 @@ struct WallView: View {
         .background(WindowChrome())
         .onChange(of: model.placements.map(\.slot), initial: true) { sync() }
         .onChange(of: model.heard, initial: true) { sync() }
+        .onChange(of: model.size) { sync() }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             tiles.forEach { $0.checkProgress() }
         }
@@ -34,5 +40,7 @@ struct WallView: View {
             t.setShown(shown.contains(t.slot))
             t.setAudible(model.heard == t.slot)
         }
+        feed.size = model.size
+        feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame) }
     }
 }
