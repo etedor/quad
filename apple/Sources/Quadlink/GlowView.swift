@@ -5,13 +5,19 @@ import SwiftUI
 final class GlowFeed {
     var lit: [(tile: TileModel, frame: CGRect)] = []
     var size: CGSize = .zero
+    // SwiftUI doesn't observe the feed, so a change reaches the glow through its view directly
+    weak var view: GlowNSView?
 }
 
 /// The ambient glow behind the tiles, redrawn whenever a lit tile has a new frame.
 struct GlowView: NSViewRepresentable {
     let feed: GlowFeed
 
-    func makeNSView(context _: Context) -> GlowNSView { GlowNSView(feed: feed) }
+    func makeNSView(context _: Context) -> GlowNSView {
+        let view = GlowNSView(feed: feed)
+        feed.view = view
+        return view
+    }
     func updateNSView(_ view: GlowNSView, context _: Context) { view.relayout() }
 }
 

@@ -76,7 +76,8 @@ struct WallView: View {
             onPointer: { pointerMoved(to: $0) },
             onButtonsFrame: { buttonsFrame = $0 }
         ))
-        .onChange(of: model.placements.map(\.slot), initial: true) { sync() }
+        // every tile's slot and frame: a new layout can keep the same slots and the same size
+        .onChange(of: model.placements.map { [Double($0.slot), $0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }, initial: true) { sync() }
         .onChange(of: model.heard, initial: true) { sync() }
         .onChange(of: model.size) { sync() }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
@@ -94,6 +95,7 @@ struct WallView: View {
         }
         feed.size = model.size
         feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame) }
+        feed.view?.relayout()
     }
 
     /// Routes a pointer position from `WindowChrome`'s tracking area (the one source that
