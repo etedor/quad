@@ -6,6 +6,8 @@ let package = Package(
     platforms: [.macOS("26.0")],
     targets: [
         .target(name: "Zones"),
+        .target(name: "QuadlinkCore", dependencies: ["Zones"]),
+        .testTarget(name: "QuadlinkCoreTests", dependencies: ["QuadlinkCore", "Zones"]),
         .executableTarget(name: "QuadlinkMac", dependencies: ["Zones"]),
         .executableTarget(name: "zones-sweep", dependencies: ["Zones"]),
     ],
