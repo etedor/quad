@@ -23,18 +23,15 @@ struct QuadlinkCommands: Commands {
             Divider()
             ForEach(WallModel.slots, id: \.self) { s in
                 Toggle("Show Slot \(s)", isOn: Binding(get: { !model.hidden.contains(s) }, set: { _ in model.toggleHidden(s) }))
-                    .keyboardShortcut(KeyEquivalent(Character("\(s)")), modifiers: [])
             }
             Divider()
             Menu("Audio") {
                 ForEach(WallModel.slots, id: \.self) { s in
                     Toggle("Tile \(s)", isOn: Binding(get: { model.audible == s }, set: { _ in model.chooseAudio(s) }))
-                        .keyboardShortcut(KeyEquivalent(Character("\(s)")), modifiers: .option)
                         .disabled(model.hidden.contains(s))
                 }
                 Divider()
                 Toggle("Mute", isOn: Binding(get: { model.audible == nil }, set: { _ in model.toggleMute() }))
-                    .keyboardShortcut("m", modifiers: [])
             }
             Divider()
         }

@@ -119,7 +119,11 @@ public final class TileModel {
             let state = ["unknown", "ready", "failed"][item.status.rawValue]
             Self.log.notice("slot \(slot) item \(state, privacy: .public) \(item.error.map { "\($0)" } ?? "", privacy: .public)")
             guard item.status == .failed else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self?.restart("failed, retrying") }
+            // a hide or a newer item in the meantime makes this retry stale
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak item] in
+                guard let self, self.shown, let item, self.player.currentItem === item else { return }
+                self.restart("failed, retrying")
+            }
         }
         // HLS lists its tracks only once the stream loads, and again after a discontinuity
         tracks = item.observe(\.tracks) { [weak self] _, _ in self?.enableAudio() }
