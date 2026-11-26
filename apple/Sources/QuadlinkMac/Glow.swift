@@ -39,14 +39,22 @@ final class GlowRenderer {
               let lib = try? device.makeLibrary(source: Self.shaders, options: nil) else { return nil }
         var c: CVMetalTextureCache?
         CVMetalTextureCacheCreate(nil, nil, device, nil, &c)
-        func pipe(_ v: String, _ f: String, _ format: MTLPixelFormat) -> MTLRenderPipelineState? {
+        func pipe(_ v: String, _ f: String, _ format: MTLPixelFormat, adding: Bool = false) -> MTLRenderPipelineState? {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = lib.makeFunction(name: v)
             d.fragmentFunction = lib.makeFunction(name: f)
             d.colorAttachments[0].pixelFormat = format
+            if adding, let a = d.colorAttachments[0] {
+                a.isBlendingEnabled = true
+                a.sourceRGBBlendFactor = .one
+                a.sourceAlphaBlendFactor = .one
+                a.destinationRGBBlendFactor = .one
+                a.destinationAlphaBlendFactor = .one
+            }
             return try? device.makeRenderPipelineState(descriptor: d)
         }
-        guard let cache = c, let picture = pipe("placed", "picture", .rgba16Float),
+        // pictures add up, so where two tiles' pictures overlap the glow takes the mean of both
+        guard let cache = c, let picture = pipe("placed", "picture", .rgba16Float, adding: true),
               let compose = pipe("full", "compose", .bgra8Unorm) else { return nil }
         self.device = device
         self.queue = queue
@@ -204,10 +212,12 @@ final class GlowRenderer {
         o.uv = float2(c.x, 1 - c.y);
         return o;
     }
-    // premultiplied linear in, premultiplied sRGB out
+    // summed linear pictures in, premultiplied sRGB out: alpha counts the pictures at a point, so
+    // rgb / a is their mean, and coverage tops out at one where they overlap
     static float4 encode(float4 p) {
         if (p.a <= 0) return 0;
-        return float4(toSRGB(saturate(p.rgb / p.a)) * p.a, p.a);
+        float a = min(p.a, 1.0);
+        return float4(toSRGB(saturate(p.rgb / p.a)) * a, a);
     }
     fragment float4 compose(VOut in [[stage_in]], texture2d<float> wash [[texture(0)]],
                             texture2d<float> spill [[texture(1)]]) {

@@ -52,6 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let layouts = NSMenu(title: "Layouts")
         layouts.delegate = wall
         view.addItem(withTitle: "Layouts", action: nil, keyEquivalent: "").submenu = layouts
+        let swap = NSMenu(title: "Swap")
+        swap.delegate = wall
+        view.addItem(withTitle: "Swap", action: nil, keyEquivalent: "").submenu = swap
         view.addItem(.separator())
         for slot in 1...4 {
             let item = view.addItem(withTitle: "Show Slot \(slot)", action: #selector(PlayerWall.toggleSlot(_:)), keyEquivalent: "\(slot)")
@@ -59,8 +62,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.tag = slot
         }
         view.addItem(.separator())
-        let mute = view.addItem(withTitle: "Mute", action: #selector(PlayerWall.toggleMute(_:)), keyEquivalent: "m")
+        let audio = NSMenu(title: "Audio")
+        for slot in 1...4 {
+            let item = audio.addItem(withTitle: "Tile \(slot)", action: #selector(PlayerWall.chooseAudio(_:)), keyEquivalent: "\(slot)")
+            item.keyEquivalentModifierMask = [.option]
+            item.tag = slot
+        }
+        audio.addItem(.separator())
+        let mute = audio.addItem(withTitle: "Mute", action: #selector(PlayerWall.toggleMute(_:)), keyEquivalent: "m")
         mute.keyEquivalentModifierMask = []
+        view.addItem(withTitle: "Audio", action: nil, keyEquivalent: "").submenu = audio
         view.addItem(.separator())
         let full = view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         full.keyEquivalentModifierMask = [.command, .control]
