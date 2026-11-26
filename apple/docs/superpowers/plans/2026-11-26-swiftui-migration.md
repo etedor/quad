@@ -20,7 +20,7 @@
 - Persisted keys: `order` ([Int]), `hidden` ([Int]), `audible` (Int, 0 means none), `sig` (String), `kind` (String). Remove `muted` and `overlayHidden`. No migration.
 - Stream URL per slot: `https://quadlink.et42.net/streams/ll/<slot>`.
 - Log subsystem `net.et42.quadlink`, category `tile`, at notice level.
-- Build: `make app` (release by default). App bundle: `build/Quadlink.app`. Keep `--size W H` for the benchmark.
+- Build: `make app` (release by default). App bundle: `build/Quadlink.app`. The benchmark sets the window with `-windowSize WxH` (a defaults argument); bare `--size W H` numbers read as files to open, and SwiftUI then opens no window. The baseline app still takes `--size W H`.
 - After each rebuild that the owner is to see: sync to carbon, build there, and relaunch through the Rex Onboarding fish tab (see Task 9, Step 6).
 - Two decisions differ from the spec's wording. They have the same intent:
   - The SwiftUI executable target is named `Quadlink`, not `QuadlinkMac`, because the old target keeps that name until Task 9.
@@ -48,7 +48,7 @@
 | `Sources/Quadlink/TileNumber.swift` | The glass number and its swap menu, plus `SwapItems` and `SlotDrag`. |
 | `Sources/Quadlink/ControlBar.swift` | The glass bar: main buttons, layout row, speaker row and Close. |
 | `Sources/Quadlink/LayoutThumbnail.swift` | Template images of layouts, and the purple. |
-| `Sources/Quadlink/WindowChrome.swift` | `NSWindow` access: `--size`, and the title bar buttons' fade. |
+| `Sources/Quadlink/WindowChrome.swift` | `NSWindow` access: `-windowSize`, and the title bar buttons' fade. |
 | `Sources/Quadlink/QuadlinkCommands.swift` | The View menu: Layouts, Swap, Show Slot, Audio. |
 
 ---
@@ -944,7 +944,7 @@ Run:
 
 ```bash
 pkill -f 'Quadlink.app/Contents/MacOS/Quadlink'; sleep 2
-open -n ~/Developer/quadlink-mac/build/Quadlink.app --args --size 1400 700
+open -n ~/Developer/quadlink-mac/build/Quadlink.app --args -windowSize 1400x700
 sleep 15
 /usr/bin/log show --last 20s --style compact --predicate 'subsystem == "net.et42.quadlink"' | grep -c "item ready"
 ```
@@ -1116,7 +1116,7 @@ Run:
 
 ```bash
 pkill -f 'Quadlink.app/Contents/MacOS/Quadlink'; sleep 2
-open -n ~/Developer/quadlink-mac/build/Quadlink.app --args --size 1400 700
+open -n ~/Developer/quadlink-mac/build/Quadlink.app --args -windowSize 1400x700
 ```
 
 After 15 s, take a screenshot. Expected: blurred colour from the side tiles fills the side bars, as in the baseline. Then resize the window to a 16:9 shape that the tiles fill. Expected: no glow.
@@ -1751,7 +1751,7 @@ git -C ~/Developer/quadlink-mac worktree add /tmp/quadlink-baseline c5ea383
 make -C /tmp/quadlink-baseline app
 ```
 
-Run the baseline from `/tmp/quadlink-baseline/build/Quadlink.app` at the same `--size 1400 700`. Take screenshots of both apps: closed bar, layouts row, speaker row, a number's menu, and the glow. Put them side by side in the parity file. Fix every item that is not "pass" before you continue, in this task with its own commit, or report it to the owner if it needs a design decision.
+Run the baseline from `/tmp/quadlink-baseline/build/Quadlink.app` with `--args --size 1400 700` (its own argument), the SwiftUI app with `--args -windowSize 1400x700`. Take screenshots of both apps: closed bar, layouts row, speaker row, a number's menu, and the glow. Put them side by side in the parity file. Fix every item that is not "pass" before you continue, in this task with its own commit, or report it to the owner if it needs a design decision.
 
 - [ ] **Step 2: Measure power against the baseline**
 
@@ -1766,7 +1766,8 @@ secs() { /bin/ps -o time= -p "$1" | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) 
 for app in /tmp/quadlink-baseline/build/Quadlink.app ~/Developer/quadlink-mac/build/Quadlink.app \
            ~/Developer/quadlink-mac/build/Quadlink.app /tmp/quadlink-baseline/build/Quadlink.app; do
   pkill -f 'Quadlink.app/Contents/MacOS/Quadlink'; sleep 2
-  open -n "$app" --args --size 1400 700; sleep 20
+  case $app in /tmp/quadlink-baseline/*) open -n "$app" --args --size 1400 700 ;; *) open -n "$app" --args -windowSize 1400x700 ;; esac
+  sleep 20
   pid=$(pgrep -f 'Quadlink.app/Contents/MacOS/Quadlink' | head -1)
   a0=$(secs $pid); w0=$(secs $WS)
   $M pipe -s 60 -i 1000 > /tmp/qlpow.jsonl 2>/dev/null
@@ -1812,18 +1813,26 @@ make sweep 2>&1 | tail -3
 
 Expected: `Test run with 14 tests passed`, `build/Quadlink.app: replacing existing signature`, and the sweep reports no invariant failures.
 
-- [ ] **Step 5: Commit and record a new benchmark baseline**
+- [ ] **Step 5: Point the benchmark at the new size argument**
+
+In `bench/bench.py`, replace `proc = subprocess.Popen([str(APP), "--size", *SIZE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)` with:
+
+```python
+    proc = subprocess.Popen([str(APP), "-windowSize", "x".join(SIZE)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+```
+
+- [ ] **Step 6: Commit and record a new benchmark baseline**
 
 ```bash
 cd ~/Developer/quadlink-mac
-git add -A Package.swift Makefile docs
+git add -A Package.swift Makefile docs bench/bench.py
 git commit -m "Remove the AppKit app: the SwiftUI app passes the parity list and matches its power"
 make bench-accept REASON="SwiftUI interface"
 git add bench && git commit -m "Benchmark: baseline for the SwiftUI interface"
 git worktree remove /tmp/quadlink-baseline
 ```
 
-- [ ] **Step 6: Roll out to machina and carbon**
+- [ ] **Step 7: Roll out to machina and carbon**
 
 On machina: `pkill -f 'Quadlink.app/Contents/MacOS/Quadlink'; open ~/Developer/quadlink-mac/build/Quadlink.app`.
 

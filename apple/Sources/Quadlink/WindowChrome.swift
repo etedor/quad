@@ -15,11 +15,12 @@ final class ChromeView: NSView {
         guard let window, !configured else { return }
         configured = true
         window.backgroundColor = .black
-        // the benchmark needs the same window every run, not the one saved from use
-        let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--size"), i + 2 < args.count,
-           let w = Double(args[i + 1]), let h = Double(args[i + 2]) {
-            window.setContentSize(NSSize(width: w, height: h))
+        // the benchmark needs the same window every run, not the one saved from use. It passes
+        // `-windowSize 1400x700`, which AppKit files under the defaults; bare numbers would read
+        // as files to open, and SwiftUI then opens no window
+        let size = UserDefaults.standard.string(forKey: "windowSize")?.split(separator: "x").compactMap { Double($0) }
+        if let size, size.count == 2 {
+            window.setContentSize(NSSize(width: size[0], height: size[1]))
             window.center()
         }
     }
