@@ -8,23 +8,27 @@ final class Tile {
     let player = AVPlayer()
     let layer: AVPlayerLayer
     let label = CATextLayer()
-    /// The tile's own picture behind it, enlarged, blurred and made vivid, so its colours spill
-    /// into the bars around it like light. A second layer on the same player: the window server
-    /// draws it on the GPU, so the app does no work per frame.
-    let spill = CALayer()
-    // the picture sits inside the spill with room around it, since a blur stops at its layer's edge
-    private let spillVideo: AVPlayerLayer
-    /// The tile's picture again, larger and fainter, for the wash under every spill.
-    let washVideo: AVPlayerLayer
     private var observers: [NSObjectProtocol] = []
 
+    /// The tile's spill: its own picture, enlarged by this much and blurred, so its colours spill
+    /// into the bars around it like light.
     static let spillScale = 1.3
-    /// Glow layers are drawn and blurred at this many pixels per point, not the screen's: the blur
-    /// leaves no detail, and the GPU's work falls with the square of the scale.
-    static let glowResolution = 0.25
-    private static let spillBlur = 80.0
+    static let spillBlur = 80.0
     // the wash reaches this far beyond the tile, so the bars fill with colour instead of fading out
     static let washScale = 2.2
+    // frames for the glow
+    private var glowOut: AVPlayerItemVideoOutput?
+    /// The newest frame `newFrame()` returned, kept for ticks when this tile has none.
+    var lastFrame: CVPixelBuffer?
+
+    /// The newest frame, if one arrived since the last call.
+    func newFrame() -> CVPixelBuffer? {
+        guard let out = glowOut else { return nil }
+        let t = out.itemTime(forHostTime: CACurrentMediaTime())
+        guard out.hasNewPixelBuffer(forItemTime: t) else { return nil }
+        return out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil)
+    }
+
     private var status: NSKeyValueObservation?
     private var tracks: NSKeyValueObservation?
     private var audible = false
@@ -59,35 +63,7 @@ final class Tile {
         label.cornerRadius = 3
         label.alignmentMode = .center
         layer.addSublayer(label)
-        spillVideo = AVPlayerLayer(player: player)
-        spillVideo.videoGravity = .resize
-        washVideo = AVPlayerLayer(player: player)
-        washVideo.videoGravity = .resize
-        spill.opacity = 0.7
-        spill.addSublayer(spillVideo)
-        spill.filters = Self.light(blur: Self.spillBlur)
-        spill.shouldRasterize = true
-        spill.rasterizationScale = Self.glowResolution
         restart()
-    }
-
-    /// Filters that turn a picture into light: a blur that leaves no detail, then vibrance, which
-    /// lifts the muted colours that blurring leaves without pushing already vivid ones further.
-    static func light(blur radius: Double) -> [CIFilter] {
-        let blur = CIFilter(name: "CIGaussianBlur")!
-        blur.setValue(radius, forKey: kCIInputRadiusKey)
-        let vibrance = CIFilter(name: "CIVibrance")!
-        vibrance.setValue(1.0, forKey: "inputAmount")
-        return [blur, vibrance]
-    }
-
-    /// Places the spill around the tile's frame: the picture at `spillScale`, centred, with room
-    /// for the blur on every side.
-    func placeSpill(around f: NSRect) {
-        let picture = f.insetBy(dx: -f.width * (Self.spillScale - 1) / 2, dy: -f.height * (Self.spillScale - 1) / 2)
-        let margin = Self.spillBlur * 2
-        spill.frame = picture.insetBy(dx: -margin, dy: -margin)
-        spillVideo.frame = CGRect(x: margin, y: margin, width: picture.width, height: picture.height)
     }
 
     // the relay keeps every playlist live, so a fresh item resumes at its live edge
@@ -110,6 +86,15 @@ final class Tile {
     func restart() {
         observers.forEach(NotificationCenter.default.removeObserver)
         let item = AVPlayerItem(url: url)
+        // the decoder's own buffers, which Metal reads in place: no copy, no conversion
+        let out = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+        ])
+        item.add(out)
+        glowOut = out
+        lastFrame = nil
         // spatial audio processing costs a few percent of a core on the audio thread
         item.allowedAudioSpatializationFormats = []
         observers = [
@@ -150,8 +135,16 @@ final class PlayerWall: NSView {
     private let divider = NSBox()
     // the wash under every spill: each tile's picture again, much larger, blurred and faint, so
     // the bars settle on the streams' colours instead of black
-    private let wash = CALayer()
     private static let washBlur = 160.0
+    // the glow's canvas resolution: the blurs leave no detail finer than this
+    private static let pxPerPt = 0.1
+    // the wash and spills of every lit tile, drawn by `glow` behind the tiles
+    private let glowLayer = CALayer()
+    private lazy var glow = GlowRenderer(
+        washSigma: Float(Self.washBlur * Self.pxPerPt), spillSigma: Float(Tile.spillBlur * Self.pxPerPt)
+    )
+    private var link: CADisplayLink?
+    private var lit: [(tile: Tile, frame: NSRect)] = []
     private let defaults = UserDefaults.standard
 
     private var order: [Int]
@@ -180,19 +173,54 @@ final class PlayerWall: NSView {
         videos.frame = bounds
         videos.autoresizingMask = [.width, .height]
         addSubview(videos)
-        // the spill's blur is a Core Image filter, which a layer-backed view must allow
-        videos.layerUsesCoreImageFilters = true
-        // the wash lies under all spills and all spills under all tiles, so no tile's light falls
-        // on another tile
-        wash.opacity = 0.35
-        wash.filters = Tile.light(blur: Self.washBlur)
-        wash.shouldRasterize = true
-        wash.rasterizationScale = Tile.glowResolution
-        for t in tiles { wash.addSublayer(t.washVideo) }
-        videos.layer?.addSublayer(wash)
-        for t in tiles { videos.layer?.addSublayer(t.spill) }
+        // the glow lies under all tiles, so no tile's light falls on another tile
+        glowLayer.contentsGravity = .resize
+        videos.layer?.addSublayer(glowLayer)
         for t in tiles { videos.layer?.addSublayer(t.layer) }
         setUpControls()
+    }
+
+    // a view's display link follows the screen its window is on, so it starts once there is one
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard link == nil, window != nil else { return }
+        let l = displayLink(target: self, selector: #selector(tick))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    // room around the window for the wash's blur, which would otherwise stop at the window's edge
+    private var glowMargin: Double { Self.washBlur * 2 }
+
+    /// Redraws the glow when any lit tile has a new frame.
+    @objc private func tick() {
+        guard !glowLayer.isHidden, let glow else { return }
+        var fresh = false
+        for (t, _) in lit {
+            if let f = t.newFrame() {
+                t.lastFrame = f
+                fresh = true
+            }
+        }
+        guard fresh else { return }
+        let k = Self.pxPerPt, m = glowMargin
+        func px(_ r: NSRect) -> CGRect {
+            CGRect(x: (r.minX + m) * k, y: (r.minY + m) * k, width: r.width * k, height: r.height * k)
+        }
+        let items = lit.compactMap { t, f -> GlowRenderer.Item? in
+            guard let frame = t.lastFrame else { return nil }
+            let reach = f.insetBy(dx: -f.width * (Tile.washScale - 1) / 2, dy: -f.height * (Tile.washScale - 1) / 2)
+            let picture = f.insetBy(dx: -f.width * (Tile.spillScale - 1) / 2, dy: -f.height * (Tile.spillScale - 1) / 2)
+            return GlowRenderer.Item(frame: frame, wash: px(reach), spill: px(picture))
+        }
+        let size = CGSize(width: ((bounds.width + 2 * m) * k).rounded(), height: ((bounds.height + 2 * m) * k).rounded())
+        glow.render(items, size: size) { [weak self] surface in
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self?.glowLayer.contents = surface
+            CATransaction.commit()
+        }
     }
 
     private static let capsuleHeight = 40.0
@@ -348,29 +376,23 @@ final class PlayerWall: NSView {
             top: bounds.maxY - box.maxY > 1, bottom: box.minY - bounds.minY > 1,
             left: box.minX - bounds.minX > 1, right: bounds.maxX - box.maxX > 1
         )
-        wash.isHidden = !(bars.top || bars.bottom || bars.left || bars.right)
+        glowLayer.isHidden = !(bars.top || bars.bottom || bars.left || bars.right)
+        glowLayer.frame = bounds.insetBy(dx: -glowMargin, dy: -glowMargin)
+        lit = []
         for t in tiles {
             t.setAudible(t.slot == audible)
             t.setShown(placed[t.slot] != nil)
             guard let f = placed[t.slot] else {
                 t.layer.isHidden = true
-                t.spill.isHidden = true
-                t.washVideo.isHidden = true
                 continue
             }
             let lit = (bars.top && f.maxY >= box.maxY - 1) || (bars.bottom && f.minY <= box.minY + 1)
                 || (bars.left && f.minX <= box.minX + 1) || (bars.right && f.maxX >= box.maxX - 1)
+            if lit { self.lit.append((t, f)) }
             t.layer.isHidden = false
             t.layer.frame = f
-            t.spill.isHidden = !lit
-            t.placeSpill(around: f)
-            t.washVideo.isHidden = !lit
-            let reach = f.insetBy(dx: -f.width * (Tile.washScale - 1) / 2, dy: -f.height * (Tile.washScale - 1) / 2)
-            t.washVideo.frame = reach.offsetBy(dx: Self.washBlur * 2, dy: Self.washBlur * 2)
             t.label.frame = CGRect(x: 8, y: f.height - 26, width: 24, height: 18)
         }
-        // room around the window for the blur, which stops at its layer's edge
-        wash.frame = bounds.insetBy(dx: -Self.washBlur * 2, dy: -Self.washBlur * 2)
         CATransaction.commit()
     }
 
