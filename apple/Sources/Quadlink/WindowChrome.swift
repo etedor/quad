@@ -43,6 +43,9 @@ final class ChromeView: NSView {
         if let size, size.count == 2 {
             window.setContentSize(NSSize(width: size[0], height: size[1]))
             window.center()
+        } else {
+            // SwiftUI's frame save is off with `.restorationBehavior(.disabled)`, which the scene needs
+            window.setFrameAutosaveName("Quadlink")
         }
     }
 

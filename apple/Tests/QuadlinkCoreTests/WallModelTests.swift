@@ -3,8 +3,9 @@ import Foundation
 import Testing
 @testable import QuadlinkCore
 
+// an absolute suite name keeps the plist in the temporary folder, not ~/Library/Preferences
 private func fresh() -> UserDefaults {
-    UserDefaults(suiteName: "quadlink-test-\(UUID().uuidString)")!
+    UserDefaults(suiteName: NSTemporaryDirectory() + "quadlink-test-\(UUID().uuidString)")!
 }
 
 @Test func startsInSlotOrderAndSilent() {
