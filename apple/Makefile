@@ -1,5 +1,5 @@
 CONFIG ?= release
-# the SwiftUI app; PRODUCT=QuadlinkMac builds the AppKit one until it is removed
+# the app the bundle carries
 PRODUCT ?= Quadlink
 APP := build/Quadlink.app
 

@@ -65,7 +65,7 @@ def measure(seconds: float, warmup: float) -> dict:
     subprocess.run(["make", "-C", str(ROOT), "app", "CONFIG=release"], check=True, capture_output=True)
     subprocess.run(["pkill", "-f", str(APP)], capture_output=True)
     time.sleep(1)
-    proc = subprocess.Popen([str(APP), "--size", *SIZE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen([str(APP), "-windowSize", "x".join(SIZE)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(warmup)
         t0, c0 = time.monotonic(), cpu_seconds(proc.pid)
