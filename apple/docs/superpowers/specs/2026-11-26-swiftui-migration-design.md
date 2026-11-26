@@ -4,7 +4,7 @@
 
 Replace the AppKit interface of the Quadlink macOS client with SwiftUI. Do this for two reasons:
 
-- We keep less of our own code. SwiftUI supplies the glass bar, menu buttons, drag and drop, menu commands and saved settings that we now build by hand.
+- We keep less of our own code. SwiftUI supplies the glass bar, menu buttons, menu commands and saved settings that we now build by hand.
 - The app feels native on macOS. Later, the same views can run on tvOS and iOS.
 
 The user sees no change in look, behaviour or power use. The baseline is commit `c5ea383`.
@@ -36,7 +36,6 @@ Views that tvOS and iOS can use later live in `QuadlinkMac` for now, inside `#if
 | Tile placement | the `Layout` protocol | a `ZoneLayout` that places tiles at the frames that `Zones` returns |
 | Video in a tile | `AVPlayerLayer` | a thin `NSViewRepresentable` that hosts the layer. SwiftUI's `VideoPlayer` adds its own controls, so we do not use it. |
 | Tile number and swap menu | `Menu`, `.buttonStyle(.glass)`, `.buttonBorderShape(.circle)`, `.padding` with system spacing | none |
-| Swap by drag | `.draggable` and `.dropDestination` with a `Transferable` slot number | none |
 | Control bar | `GlassEffectContainer`, `.glassEffect`, `.glassEffectID` for the morph, `Picker` with `.segmented` style | none |
 | Close button | `Button` with `.buttonStyle(.glass)` and `.buttonBorderShape(.circle)` | none |
 | Escape closes a row | `.onExitCommand` (macOS and tvOS) | none |
@@ -53,10 +52,10 @@ The new app must keep each item in this list. The parity check in "Testing" walk
 1. Layouts: the ranked set from `Zones` for the window size, chosen from the bar and from View > Layouts. A resize keeps the same structure, or else the same kind.
 2. Show or hide slots 1 to 4 from the View menu and keys 1 to 4. A hidden slot's player stops, and it starts again at the live edge when shown.
 3. Audio: one tile or none. The Speaker row, View > Audio > Tile 1 to 4 (Option-1 to Option-4) and M choose it. Audio stays with its stream. A hidden slot cannot be heard. When a swap moves the audible stream off the screen, the stream that takes its tile becomes audible.
-4. Swap: the number button's menu ("Swap Slot N With", the other three slots in slot order, with "Not Shown" or "Hidden" subtitles), View > Swap, and dragging one tile onto another. A swap trades the two slots' places and their hidden flags on this Mac only. The tiles move with an animation, or without one when Reduce Motion is on. The drop target's number shows its highlighted state during a drag.
+4. Swap: the number button's menu ("Swap Slot N With", the other three slots in slot order, with "Not Shown" or "Hidden" subtitles) and View > Swap. Tiles do not drag; the number's menu is the one way to swap. A swap trades the two slots' places and their hidden flags on this Mac only. The tiles move with an animation, or without one when Reduce Motion is on.
 5. A click on a tile's video does nothing more than reveal the controls.
 6. Control bar: bottom centre, Layouts and Speaker buttons. Either button replaces the bar's contents with its row, and the Close circle appears on the leading side. The bar stays centred. Escape closes the row. The capsule changes width smoothly.
-7. The bar, the tile numbers and the window buttons fade out after 3 s without pointer movement. They return when the pointer moves, also when Quadlink is not the active app. They stay while a row or menu is open, while the pointer is on them and during a drag.
+7. The bar, the tile numbers and the window buttons fade out after 3 s without pointer movement. They return when the pointer moves, also when Quadlink is not the active app. They stay while a row or menu is open, and while the pointer is on them.
 8. Glow: the same look and the same power use as at `c5ea383`. It shows only beside tiles that touch a bar. Overlapping pictures average.
 9. Players: rebuild on stall and on a failed item (after 5 s), no spatial audio, audio tracks off for tiles that are not heard, the playback log and the still-video check.
 10. `--size W H` sets the window size for the benchmark.
