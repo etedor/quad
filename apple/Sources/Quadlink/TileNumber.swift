@@ -29,6 +29,9 @@ struct TileNumber: View {
     @Bindable var model: WallModel
     let slot: Int
 
+    // matches the diameter AppKit's .large glass circle button drew for one digit
+    private static let diameter = 40.0
+
     var body: some View {
         Menu {
             Section("Swap Slot \(slot) With") {
@@ -36,12 +39,14 @@ struct TileNumber: View {
             }
         } label: {
             Text("\(slot)")
+                .font(.system(size: 17, weight: .medium))
+                .frame(width: Self.diameter, height: Self.diameter)
         }
-        .menuStyle(.button)
-        .buttonStyle(.glass)
+        .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .buttonBorderShape(.circle)
-        .controlSize(.large)
+        .glassEffect(.regular.interactive(), in: .circle)
+        // .primary, not the ancestor's purple accent: purple dulls the glass's content-matched colour
+        .tint(.primary)
         .fixedSize()
         .help("Swap Slot \(slot)")
         .accessibilityLabel("Slot \(slot)")
