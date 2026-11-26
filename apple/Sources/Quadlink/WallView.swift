@@ -15,6 +15,10 @@ struct WallView: View {
                 ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
                     ForEach(model.placements.map(\.slot), id: \.self) { slot in
                         PlayerLayerView(player: tiles[slot - 1].player)
+                            .overlay(alignment: .topTrailing) {
+                                TileNumber(model: model, slot: slot)
+                                    .padding()
+                            }
                             .layoutValue(key: SlotKey.self, value: slot)
                     }
                 }
