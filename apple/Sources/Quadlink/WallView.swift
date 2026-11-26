@@ -8,6 +8,7 @@ struct WallView: View {
     @State private var feed = GlowFeed()
     @State private var row: BarRow?
     @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
@@ -37,7 +38,9 @@ struct WallView: View {
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
-        .onExitCommand { if row != nil { withAnimation(.smooth(duration: 0.3)) { row = nil } } }
+        .onExitCommand {
+            if row != nil { withAnimation(ControlBar.rowAnimation(reduceMotion: reduceMotion)) { row = nil } }
+        }
         .onAppear { focused = true }
         .ignoresSafeArea()
         .background(WindowChrome())

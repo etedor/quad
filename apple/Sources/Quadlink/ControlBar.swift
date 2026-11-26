@@ -11,6 +11,7 @@ struct ControlBar: View {
     @Binding var row: BarRow?
     @Namespace private var glass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var closeWidth: CGFloat = 32
 
     var body: some View {
         GlassEffectContainer(spacing: 8) {
@@ -29,10 +30,10 @@ struct ControlBar: View {
                             .help("Close")
                             .accessibilityLabel("Close")
                             .glassEffectID("close", in: glass)
-                            // alignmentGuide is ignored on a glassEffectID view inside this
-                            // container; offset is the one that actually moves it (circle
-                            // diameter 32 + 8pt gap)
-                            .offset(x: -40)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { closeWidth = $0 }
+                            // alignmentGuide has no effect inside a GlassEffectContainer; offset by
+                            // the button's own measured width keeps the gap correct at any size
+                            .offset(x: -(closeWidth + 8))
                     }
                 }
         }
@@ -44,6 +45,7 @@ struct ControlBar: View {
             HStack(spacing: 18) {
                 Button { show(.layouts) } label: { Image(systemName: "rectangle.split.2x2") }
                     .help("Layouts")
+                    .accessibilityLabel("Layouts")
                 Button { show(.audio) } label: {
                     HStack(spacing: 4) {
                         Image(systemName: model.audible == nil ? "speaker.slash" : "speaker.wave.2")
@@ -51,6 +53,7 @@ struct ControlBar: View {
                     }
                 }
                 .help("Audio")
+                .accessibilityLabel("Audio")
             }
             .buttonStyle(.borderless)
             .font(.system(size: 15))
@@ -84,6 +87,12 @@ struct ControlBar: View {
     /// Opens a row, swaps it for the other, or closes it. With Reduce Motion the glass changes
     /// at once and only the contents fade.
     private func show(_ next: BarRow?) {
-        withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3)) { row = next }
+        withAnimation(Self.rowAnimation(reduceMotion: reduceMotion)) { row = next }
+    }
+
+    /// The one place the open/close animation is decided, so Escape (`WallView`) and the Close
+    /// button can't drift apart on Reduce Motion.
+    static func rowAnimation(reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3)
     }
 }
