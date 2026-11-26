@@ -29,7 +29,7 @@ struct WallView: View {
                     ForEach(model.placements.map(\.slot), id: \.self) { slot in
                         PlayerLayerView(player: tiles[slot - 1].player)
                             .overlay(alignment: .topTrailing) {
-                                TileNumber(model: model, slot: slot)
+                                TileNumber(model: model, slot: slot, active: controlsVisible)
                                     .frame(width: TileNumber.side, height: TileNumber.side)
                                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("wall")) } action: { numberFrames[slot] = $0 }
                                     .padding()
@@ -96,6 +96,8 @@ struct WallView: View {
         feed.size = model.size
         feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame) }
         feed.view?.relayout()
+        // a hidden slot's number is gone, and its last frame mustn't keep the controls up
+        numberFrames = numberFrames.filter { shown.contains($0.key) }
     }
 
     /// Routes a pointer position from `WindowChrome`'s tracking area (the one source that

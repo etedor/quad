@@ -30,6 +30,8 @@ struct SwapItems: View {
 struct TileNumber: NSViewRepresentable {
     let model: WallModel
     let slot: Int
+    /// False while the controls are faded out.
+    let active: Bool
 
     /// The square side a configured button fits to, measured once from a sample button.
     static let side: CGFloat = {
@@ -57,6 +59,7 @@ struct TileNumber: NSViewRepresentable {
 
     func updateNSView(_: NSButton, context: Context) {
         context.coordinator.model = model
+        context.coordinator.active = active
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
@@ -64,6 +67,7 @@ struct TileNumber: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject {
         var model: WallModel
+        var active = true
         init(model: WallModel) { self.model = model }
 
         /// The menu a tile's number opens: the other three slots, in slot order, each choosing
@@ -83,6 +87,8 @@ struct TileNumber: NSViewRepresentable {
         }
 
         @objc func open(_ sender: NSButton) {
+            // a faded number takes no clicks; SwiftUI's hit-test gate needn't reach the hosted button
+            guard active else { return }
             sender.highlight(true)
             swapMenu(for: sender.tag)
                 .popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
