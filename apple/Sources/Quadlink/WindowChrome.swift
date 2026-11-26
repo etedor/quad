@@ -1,20 +1,37 @@
 import SwiftUI
 
 /// The window itself, for what SwiftUI doesn't reach: a black background behind the title bar,
-/// and a fixed size for the benchmark.
+/// a fixed size for the benchmark, and the close, minimize and zoom buttons, which fade with the
+/// controls as QuickTime's do.
 struct WindowChrome: NSViewRepresentable {
-    func makeNSView(context _: Context) -> ChromeView { ChromeView() }
-    func updateNSView(_: ChromeView, context _: Context) {}
+    var controlsVisible: Bool
+    // onContinuousHover doesn't fire for a window that isn't key; this tracking area does, so the
+    // bar can still reveal while another app (or this sandbox's remote-control layer) holds focus
+    var onPointer: ((CGPoint?) -> Void)?
+
+    func makeNSView(context _: Context) -> ChromeView {
+        let view = ChromeView()
+        view.onPointer = onPointer
+        return view
+    }
+
+    func updateNSView(_ view: ChromeView, context _: Context) {
+        view.setButtons(visible: controlsVisible)
+        view.onPointer = onPointer
+    }
 }
 
 final class ChromeView: NSView {
     private var configured = false
+    var onPointer: ((CGPoint?) -> Void)?
+    private var pointerArea: NSTrackingArea?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard let window, !configured else { return }
         configured = true
         window.backgroundColor = .black
+        window.acceptsMouseMovedEvents = true
         // the benchmark needs the same window every run, not the one saved from use. It passes
         // `-windowSize 1400x700`, which AppKit files under the defaults; bare numbers would read
         // as files to open, and SwiftUI then opens no window
@@ -23,6 +40,40 @@ final class ChromeView: NSView {
             window.setContentSize(NSSize(width: size[0], height: size[1]))
             window.center()
         }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pointerArea { removeTrackingArea(pointerArea) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        pointerArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) { reportPointer(event) }
+    override func mouseEntered(with event: NSEvent) { reportPointer(event) }
+    override func mouseExited(with _: NSEvent) { onPointer?(nil) }
+
+    private func reportPointer(_ event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        onPointer?(CGPoint(x: p.x, y: bounds.height - p.y))
+    }
+
+    func setButtons(visible: Bool) {
+        guard let buttons = window?.standardWindowButton(.closeButton)?.superview,
+              (buttons.alphaValue > 0.5) != visible else { return }
+        if visible { buttons.isHidden = false }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = visible ? 0.15 : 0.4
+            buttons.animator().alphaValue = visible ? 1 : 0
+        }, completionHandler: {
+            // faded buttons mustn't keep taking clicks
+            if !visible, buttons.alphaValue == 0 { buttons.isHidden = true }
+        })
     }
 
     override func hitTest(_: NSPoint) -> NSView? { nil }

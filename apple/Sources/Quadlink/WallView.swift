@@ -10,6 +10,15 @@ struct WallView: View {
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    // the controls fade out after this long without pointer movement, as playback controls do
+    private static let idleHide = 3.0
+    @State private var controlsVisible = true
+    @State private var hideTask: Task<Void, Never>?
+    @State private var lastPointer: CGPoint?
+    @State private var overBar = false
+    @State private var barFrame = CGRect.zero
+    @State private var menuOpen = false
+
     var body: some View {
         GeometryReader { geo in
             ZStack {
@@ -21,6 +30,8 @@ struct WallView: View {
                             .overlay(alignment: .topTrailing) {
                                 TileNumber(model: model, slot: slot)
                                     .padding()
+                                    .opacity(controlsVisible ? 1 : 0)
+                                    .allowsHitTesting(controlsVisible)
                             }
                             .layoutValue(key: SlotKey.self, value: slot)
                     }
@@ -31,8 +42,25 @@ struct WallView: View {
         .background(.black)
         .overlay(alignment: .bottom) {
             ControlBar(model: model, row: $row)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("wall")) } action: { barFrame = $0 }
                 .padding(.bottom, 12)
+                .opacity(controlsVisible ? 1 : 0)
+                .allowsHitTesting(controlsVisible)
         }
+        .coordinateSpace(.named("wall"))
+        .onContinuousHover(coordinateSpace: .named("wall")) { phase in
+            switch phase {
+            case let .active(p): pointerMoved(to: p)
+            case .ended: pointerMoved(to: nil)
+            }
+        }
+        // a menu open from a number or the menu bar keeps the controls up until it closes
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in menuOpen = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+            menuOpen = false
+            reveal()
+        }
+        .onChange(of: row) { reveal() }
         .tint(.quadlinkPurple)
         // Escape backs out of an open row
         .focusable()
@@ -41,9 +69,12 @@ struct WallView: View {
         .onExitCommand {
             if row != nil { withAnimation(ControlBar.rowAnimation(reduceMotion: reduceMotion)) { row = nil } }
         }
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            reveal()
+        }
         .ignoresSafeArea()
-        .background(WindowChrome())
+        .background(WindowChrome(controlsVisible: controlsVisible, onPointer: { pointerMoved(to: $0) }))
         .onChange(of: model.placements.map(\.slot), initial: true) { sync() }
         .onChange(of: model.heard, initial: true) { sync() }
         .onChange(of: model.size) { sync() }
@@ -62,5 +93,39 @@ struct WallView: View {
         }
         feed.size = model.size
         feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame) }
+    }
+
+    /// Routes a pointer position from either `onContinuousHover` or `WindowChrome`'s tracking
+    /// area (the one that still fires when the window isn't key) to the same reveal/hide logic.
+    private func pointerMoved(to p: CGPoint?) {
+        guard let p else {
+            overBar = false
+            hideTask?.cancel()
+            if row == nil, !menuOpen { setControls(false) }
+            return
+        }
+        // a hover event also fires when opacity under the pointer changes; ignore it unless
+        // the pointer itself moved, so fading controls can't retrigger their own reveal
+        guard p != lastPointer else { return }
+        lastPointer = p
+        overBar = barFrame.insetBy(dx: -8, dy: -8).contains(p)
+        reveal()
+    }
+
+    /// Shows the controls and restarts the countdown to hiding them. An open row or menu, a
+    /// pointer on the bar keeps them up.
+    private func reveal() {
+        setControls(true)
+        hideTask?.cancel()
+        hideTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(Self.idleHide))
+            guard !Task.isCancelled, row == nil, !overBar, !menuOpen else { return }
+            setControls(false)
+        }
+    }
+
+    private func setControls(_ on: Bool) {
+        guard controlsVisible != on else { return }
+        withAnimation(.easeOut(duration: on ? 0.15 : 0.4)) { controlsVisible = on }
     }
 }
