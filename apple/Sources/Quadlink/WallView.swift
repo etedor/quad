@@ -29,6 +29,7 @@ struct WallView: View {
                         PlayerLayerView(player: tiles[slot - 1].player)
                             .overlay(alignment: .topTrailing) {
                                 TileNumber(model: model, slot: slot)
+                                    .frame(width: TileNumber.side, height: TileNumber.side)
                                     .padding()
                                     .opacity(controlsVisible ? 1 : 0)
                                     .allowsHitTesting(controlsVisible)
