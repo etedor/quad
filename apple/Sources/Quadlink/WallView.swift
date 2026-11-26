@@ -6,6 +6,8 @@ struct WallView: View {
     @Bindable var model: WallModel
     let tiles: [TileModel]
     @State private var feed = GlowFeed()
+    @State private var row: BarRow?
+    @FocusState private var focused: Bool
 
     var body: some View {
         GeometryReader { geo in
@@ -26,6 +28,17 @@ struct WallView: View {
             .onChange(of: geo.size, initial: true) { _, size in model.resize(to: size) }
         }
         .background(.black)
+        .overlay(alignment: .bottom) {
+            ControlBar(model: model, row: $row)
+                .padding(.bottom, 12)
+        }
+        .tint(.quadlinkPurple)
+        // Escape backs out of an open row
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onExitCommand { if row != nil { withAnimation(.smooth(duration: 0.3)) { row = nil } } }
+        .onAppear { focused = true }
         .ignoresSafeArea()
         .background(WindowChrome())
         .onChange(of: model.placements.map(\.slot), initial: true) { sync() }
