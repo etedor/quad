@@ -50,14 +50,15 @@ struct TileNumber: NSViewRepresentable {
         b.borderShape = .circle
         b.controlSize = .large
         b.tag = slot
-        b.toolTip = "Swap Slot \(slot)"
         b.setAccessibilityLabel("Slot \(slot)")
         // a menu opens on mouse-down, as pull-down menus do
         b.sendAction(on: .leftMouseDown)
         return b
     }
 
-    func updateNSView(_: NSButton, context: Context) {
+    func updateNSView(_ b: NSButton, context: Context) {
+        // a faded number stays in the tree for its fade; its tooltip mustn't show over video
+        b.toolTip = active ? "Swap Slot \(slot)" : nil
         context.coordinator.model = model
         context.coordinator.active = active
     }

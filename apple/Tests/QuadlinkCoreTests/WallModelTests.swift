@@ -16,17 +16,15 @@ private func fresh() -> UserDefaults {
     #expect(m.lastAudible == 1)
 }
 
-@Test func restoresSavedStateAndDropsObsoleteKeys() {
+@Test func restoresSavedState() {
     let d = fresh()
     d.set([4, 3, 2, 1], forKey: "order")
     d.set([2], forKey: "hidden")
     d.set(3, forKey: "audible")
-    d.set(true, forKey: "muted")
     let m = WallModel(defaults: d)
     #expect(m.order == [4, 3, 2, 1])
     #expect(m.hidden == [2])
     #expect(m.audible == 3)
-    #expect(d.object(forKey: "muted") == nil)
 }
 
 @Test func swapTradesPlacesAndPersists() {

@@ -35,9 +35,6 @@ public final class WallModel {
         if let sig = defaults.string(forKey: "sig"), let kind = defaults.string(forKey: "kind") {
             chosen = (sig, kind)
         }
-        // keys of the AppKit client that nothing reads any more
-        defaults.removeObject(forKey: "muted")
-        defaults.removeObject(forKey: "overlayHidden")
     }
 
     /// Slots shown, in tile order.
