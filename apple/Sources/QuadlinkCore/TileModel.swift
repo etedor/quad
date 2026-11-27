@@ -19,8 +19,9 @@ public final class TileModel {
     private var progress: (time: Double, at: Date) = (0, Date())
     private var reportedStill = false
     private var audible = false
-    // the relay keeps every playlist live, so a fresh item resumes at its live edge
-    private var shown = true
+    // the relay keeps every playlist live, so a fresh item resumes at its live edge; a tile
+    // starts stopped, and the wall's first layout shows the placed ones
+    private var shown = false
     // frames for the glow
     private var glowOut: AVPlayerItemVideoOutput?
     /// The newest frame that `newFrame()` returned, kept for ticks when this tile has none.
@@ -36,7 +37,6 @@ public final class TileModel {
             let reason = player.reasonForWaitingToPlay?.rawValue ?? "-"
             Self.log.notice("slot \(slot) player \(state, privacy: .public) reason \(reason, privacy: .public)")
         }
-        restart("start")
     }
 
     /// The newest frame, if one arrived since the last call.
@@ -97,6 +97,11 @@ public final class TileModel {
         lastFrame = nil
         // spatial audio processing costs a few percent of a core on the audio thread
         item.allowedAudioSpatializationFormats = []
+        // the default forward-buffer target is more than an LL-HLS item can hold at the live
+        // edge, so its buffer never reads full. AVFoundation's initial-likely-to-keep-up metric
+        // waits for a full buffer and keeps every request's URLSessionTaskMetrics until then:
+        // about 30 MB a minute per tile. 2 s sits just under what the relay keeps ahead
+        item.preferredForwardBufferDuration = 2
         observers = [
             NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main
