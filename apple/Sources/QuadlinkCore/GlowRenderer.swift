@@ -7,12 +7,18 @@ import MetalPerformanceShaders
 ///
 /// Core Image filters on the player layers would look the same, but make the window server blur
 /// full-size video every frame, at about twice the power of this canvas of a few thousand pixels.
-final class GlowRenderer {
-    struct Item {
-        let frame: CVPixelBuffer
+public final class GlowRenderer {
+    public struct Item {
+        public let frame: CVPixelBuffer
         // where the picture lands on each canvas, in canvas pixels, y up
-        let wash: CGRect
-        let spill: CGRect
+        public let wash: CGRect
+        public let spill: CGRect
+
+        public init(frame: CVPixelBuffer, wash: CGRect, spill: CGRect) {
+            self.frame = frame
+            self.wash = wash
+            self.spill = spill
+        }
     }
 
     private let device: MTLDevice
@@ -34,7 +40,7 @@ final class GlowRenderer {
     }
 
     /// Blur radii are Gaussian sigmas in canvas pixels.
-    init?(washSigma: Float, spillSigma: Float) {
+    public init?(washSigma: Float, spillSigma: Float) {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
               let lib = try? device.makeLibrary(source: Self.shaders, options: nil) else { return nil }
         var c: CVMetalTextureCache?
@@ -67,7 +73,7 @@ final class GlowRenderer {
 
     /// Renders `items` onto a canvas of `size` pixels and hands the result to `done` on the main
     /// queue. Skips the frame while the previous one is still on the GPU.
-    func render(_ items: [Item], size: CGSize, done: @escaping (IOSurface) -> Void) {
+    public func render(_ items: [Item], size: CGSize, done: @escaping (IOSurface) -> Void) {
         guard !busy, size.width >= 1, size.height >= 1, let c = canvases(size), let out = output(size),
               let cmd = queue.makeCommandBuffer() else { return }
         var held: [CVMetalTexture] = []

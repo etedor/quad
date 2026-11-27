@@ -6,7 +6,9 @@ let package = Package(
     platforms: [.macOS("26.0")],
     targets: [
         .target(name: "Zones"),
-        .executableTarget(name: "QuadlinkMac", dependencies: ["Zones"]),
+        .target(name: "QuadlinkCore", dependencies: ["Zones"]),
+        .testTarget(name: "QuadlinkCoreTests", dependencies: ["QuadlinkCore", "Zones"]),
+        .executableTarget(name: "Quadlink", dependencies: ["QuadlinkCore", "Zones"]),
         .executableTarget(name: "zones-sweep", dependencies: ["Zones"]),
     ],
     // AppKit callbacks and AVFoundation notifications predate strict concurrency checking

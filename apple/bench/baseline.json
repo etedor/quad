@@ -1,13 +1,13 @@
 {
-  "commit": "a01dc1d",
-  "date": "2026-11-25",
-  "reason": "glow off without bars, unseen tiles stopped, muted tiles skip audio, release build",
+  "commit": "921ce0d",
+  "date": "2026-11-26",
+  "reason": "SwiftUI interface; 1.5 s forward buffer ends AVFoundation's startup-metric growth",
   "metrics": {
-    "footprint_median_mb": 118.2,
-    "footprint_peak_mb": 142.6,
-    "growth_mb_per_min": -2.08,
-    "cpu_percent": 17.8,
-    "samples": 95,
-    "seconds": 478
+    "footprint_median_mb": 51.4,
+    "footprint_peak_mb": 52.5,
+    "growth_mb_per_min": -0.27,
+    "cpu_percent": 2.9,
+    "samples": 96,
+    "seconds": 479
   }
 }

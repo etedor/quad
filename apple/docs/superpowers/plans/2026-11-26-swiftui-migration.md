@@ -20,7 +20,7 @@
 - Persisted keys: `order` ([Int]), `hidden` ([Int]), `audible` (Int, 0 means none), `sig` (String), `kind` (String). Remove `muted` and `overlayHidden`. No migration.
 - Stream URL per slot: `https://quadlink.et42.net/streams/ll/<slot>`.
 - Log subsystem `net.et42.quadlink`, category `tile`, at notice level.
-- Build: `make app` (release by default). App bundle: `build/Quadlink.app`. Keep `--size W H` for the benchmark.
+- Build: `make app` (release by default). App bundle: `build/Quadlink.app`. The benchmark sets the window with `-windowSize WxH` (a defaults argument); bare `--size W H` numbers read as files to open, and SwiftUI then opens no window. The baseline app still takes `--size W H`.
 - After each rebuild that the owner is to see: sync to carbon, build there, and relaunch through the Rex Onboarding fish tab (see Task 9, Step 6).
 - Two decisions differ from the spec's wording. They have the same intent:
   - The SwiftUI executable target is named `Quadlink`, not `QuadlinkMac`, because the old target keeps that name until Task 9.
@@ -41,14 +41,14 @@
 | `Tests/QuadlinkCoreTests/WallModelTests.swift` | Swap, hide, audio and layout rules. |
 | `Tests/QuadlinkCoreTests/GlowGeometryTests.swift` | Lit tiles and canvas rectangles. |
 | `Sources/Quadlink/QuadlinkApp.swift` | `App`, window scene and app delegate. |
-| `Sources/Quadlink/WallView.swift` | Tiles, glow, numbers, drag and drop, bar, auto-hide, and keeping players in step. |
+| `Sources/Quadlink/WallView.swift` | Tiles, glow, numbers, bar, auto-hide, and keeping players in step. |
 | `Sources/Quadlink/ZoneLayout.swift` | A `Layout` that puts each tile at its engine frame. |
 | `Sources/Quadlink/PlayerLayerView.swift` | Hosts a tile's `AVPlayerLayer`. |
 | `Sources/Quadlink/GlowView.swift` | Hosts the glow layer and its display link. |
-| `Sources/Quadlink/TileNumber.swift` | The glass number and its swap menu, plus `SwapItems` and `SlotDrag`. |
+| `Sources/Quadlink/TileNumber.swift` | The glass number and its swap menu, plus `SwapItems`. |
 | `Sources/Quadlink/ControlBar.swift` | The glass bar: main buttons, layout row, speaker row and Close. |
 | `Sources/Quadlink/LayoutThumbnail.swift` | Template images of layouts, and the purple. |
-| `Sources/Quadlink/WindowChrome.swift` | `NSWindow` access: `--size`, and the title bar buttons' fade. |
+| `Sources/Quadlink/WindowChrome.swift` | `NSWindow` access: `-windowSize`, and the title bar buttons' fade. |
 | `Sources/Quadlink/QuadlinkCommands.swift` | The View menu: Layouts, Swap, Show Slot, Audio. |
 
 ---
@@ -944,7 +944,7 @@ Run:
 
 ```bash
 pkill -f 'Quadlink.app/Contents/MacOS/Quadlink'; sleep 2
-open -n ~/Developer/quadlink-mac/build/Quadlink.app --args --size 1400 700
+open -n ~/Developer/quadlink-mac/build/Quadlink.app --args -windowSize 1400x700
 sleep 15
 /usr/bin/log show --last 20s --style compact --predicate 'subsystem == "net.et42.quadlink"' | grep -c "item ready"
 ```
@@ -1116,7 +1116,7 @@ Run:
 
 ```bash
 pkill -f 'Quadlink.app/Contents/MacOS/Quadlink'; sleep 2
-open -n ~/Developer/quadlink-mac/build/Quadlink.app --args --size 1400 700
+open -n ~/Developer/quadlink-mac/build/Quadlink.app --args -windowSize 1400x700
 ```
 
 After 15 s, take a screenshot. Expected: blurred colour from the side tiles fills the side bars, as in the baseline. Then resize the window to a 16:9 shape that the tiles fill. Expected: no glow.
@@ -1131,7 +1131,7 @@ git commit -m "SwiftUI app: the Metal glow behind the tiles"
 
 ---
 
-### Task 5: Tile numbers, the swap menu, and swap by drag
+### Task 5: Tile numbers and the swap menu
 
 **Files:**
 - Create: `Sources/Quadlink/TileNumber.swift`
@@ -1139,9 +1139,10 @@ git commit -m "SwiftUI app: the Metal glow behind the tiles"
 
 **Interfaces:**
 - Consumes: `WallModel.swap(_:_:)`, `WallModel.note(for:)`, `WallModel.slots` (Task 1).
-- Produces: `struct TileNumber: View` (`model: WallModel`, `slot: Int`, `targeted: Bool`), `struct SwapItems: View` (`model: WallModel`, `slot: Int`), `struct SlotDrag: Transferable` (`slot: Int`), `func animatedSwap(_ model: WallModel, _ a: Int, _ b: Int)`.
+- Produces: `struct TileNumber: View` (`model: WallModel`, `slot: Int`), `struct SwapItems: View` (`model: WallModel`, `slot: Int`), `func animatedSwap(_ model: WallModel, _ a: Int, _ b: Int)`.
+- The owner removed drag to swap: tiles do not drag, and the number's menu is the one way to swap.
 
-- [ ] **Step 1: Write the number, its menu and the drag payload**
+- [ ] **Step 1: Write the number and its menu**
 
 Create `Sources/Quadlink/TileNumber.swift`:
 
@@ -1172,22 +1173,12 @@ struct SwapItems: View {
     }
 }
 
-/// A tile's slot number as a glass circle. Its menu swaps this tile's stream with another
-/// slot's. During a drag over the tile it takes the prominent glass, the drop target cue.
+/// A tile's slot number as a glass circle. Its menu swaps this tile's stream with another slot's.
 struct TileNumber: View {
     @Bindable var model: WallModel
     let slot: Int
-    let targeted: Bool
 
     var body: some View {
-        if targeted {
-            menu.buttonStyle(.glassProminent)
-        } else {
-            menu.buttonStyle(.glass)
-        }
-    }
-
-    private var menu: some View {
         Menu {
             Section("Swap Slot \(slot) With") {
                 SwapItems(model: model, slot: slot)
@@ -1196,6 +1187,7 @@ struct TileNumber: View {
             Text("\(slot)")
         }
         .menuStyle(.button)
+        .buttonStyle(.glass)
         .menuIndicator(.hidden)
         .buttonBorderShape(.circle)
         .controlSize(.large)
@@ -1204,47 +1196,17 @@ struct TileNumber: View {
         .accessibilityLabel("Slot \(slot)")
     }
 }
-
-/// A tile in a drag: its slot, carried as text so no custom file type is needed.
-struct SlotDrag: Transferable {
-    let slot: Int
-    private static let prefix = "quadlink-slot:"
-
-    static var transferRepresentation: some TransferRepresentation {
-        ProxyRepresentation(exporting: { "\(prefix)\($0.slot)" }, importing: { (text: String) in
-            guard text.hasPrefix(prefix), let n = Int(text.dropFirst(prefix.count)) else {
-                throw CocoaError(.coderReadCorrupt)
-            }
-            return SlotDrag(slot: n)
-        })
-    }
-}
 ```
 
-- [ ] **Step 2: Put a number on each tile and let tiles drag onto each other**
+- [ ] **Step 2: Put a number on each tile**
 
-In `Sources/Quadlink/WallView.swift`, add this property after `@State private var feed = GlowFeed()`:
-
-```swift
-    // the tile a drag hovers over, whose number shows the drop cue
-    @State private var dropTarget: Int?
-```
-
-Replace the tile in the `ForEach` (the two lines `PlayerLayerView(player: tiles[slot - 1].player)` and `.layoutValue(key: SlotKey.self, value: slot)`) with:
+In `Sources/Quadlink/WallView.swift`, replace the tile in the `ForEach` (the two lines `PlayerLayerView(player: tiles[slot - 1].player)` and `.layoutValue(key: SlotKey.self, value: slot)`) with:
 
 ```swift
                         PlayerLayerView(player: tiles[slot - 1].player)
                             .overlay(alignment: .topTrailing) {
-                                TileNumber(model: model, slot: slot, targeted: dropTarget == slot)
+                                TileNumber(model: model, slot: slot)
                                     .padding()
-                            }
-                            .draggable(SlotDrag(slot: slot))
-                            .dropDestination(for: SlotDrag.self) { items, _ in
-                                guard let from = items.first?.slot, from != slot else { return false }
-                                animatedSwap(model, from, slot)
-                                return true
-                            } isTargeted: { over in
-                                if over { dropTarget = slot } else if dropTarget == slot { dropTarget = nil }
                             }
                             .layoutValue(key: SlotKey.self, value: slot)
 ```
@@ -1254,15 +1216,14 @@ Replace the tile in the `ForEach` (the two lines `PlayerLayerView(player: tiles[
 Run: `cd ~/Developer/quadlink-mac && make app 2>&1 | grep -E "error|signature"`
 Expected: `build/Quadlink.app: replacing existing signature`.
 
-- [ ] **Step 4: Check the number, the menu and the drag**
+- [ ] **Step 4: Check the number and the menu**
 
 Launch it as in Task 4, Step 4. Then check each of these:
 1. Each tile shows its slot number as a glass circle in its top-right corner, at an equal distance from the top and right edges.
 2. Clicking a number opens a menu headed "Swap Slot N With". It lists the other three slots in slot order, each with its number symbol. A hidden slot shows the subtitle "Hidden", and a slot not on screen shows "Not Shown".
 3. Choosing a slot swaps the two tiles with a 0.3 s move, and the numbers move with their streams.
-4. Dragging one tile onto another swaps them. During the drag, the target's number shows the prominent glass.
 
-If item 1 shows a plain menu button instead of a glass circle, `Menu` is ignoring the button style. In that case, replace `.menuStyle(.button)` and the `.buttonStyle` lines in `TileNumber` with `.menuStyle(.borderlessButton)` on the menu and `.glassEffect(targeted ? .regular.tint(.accentColor).interactive() : .regular.interactive(), in: .circle)` on the label `Text("\(slot)").frame(width: 28, height: 28)`. Then rebuild and check again.
+If item 1 shows a plain menu button instead of a glass circle, `Menu` is ignoring the button style. In that case, replace `.menuStyle(.button)` and `.buttonStyle(.glass)` in `TileNumber` with `.menuStyle(.borderlessButton)` on the menu and `.glassEffect(.regular.interactive(), in: .circle)` on the label `Text("\(slot)").frame(width: 28, height: 28)`. Then rebuild and check again.
 
 If item 2 shows the note on the same line as the title, or does not show it, write down the result for the parity check in Task 9. Do not build a custom menu.
 
@@ -1271,7 +1232,7 @@ If item 2 shows the note on the same line as the title, or does not show it, wri
 ```bash
 cd ~/Developer/quadlink-mac
 git add Sources/Quadlink/TileNumber.swift Sources/Quadlink/WallView.swift
-git commit -m "SwiftUI app: glass tile numbers with the swap menu, and swap by drag"
+git commit -m "SwiftUI app: glass tile numbers with the swap menu"
 ```
 
 ---
@@ -1425,7 +1386,7 @@ struct ControlBar: View {
 
 - [ ] **Step 3: Put the bar at the bottom centre and close it with Escape**
 
-In `Sources/Quadlink/WallView.swift`, add these properties after `@State private var dropTarget: Int?`:
+In `Sources/Quadlink/WallView.swift`, add these properties after `@State private var feed = GlowFeed()`:
 
 ```swift
     @State private var row: BarRow?
@@ -1578,20 +1539,19 @@ Replace the bar overlay (from `.overlay(alignment: .bottom) {` to its closing br
             reveal()
         }
         .onChange(of: row) { reveal() }
-        .onChange(of: dropTarget) { reveal() }
 ```
 
 Add these methods after `sync()`:
 
 ```swift
     /// Shows the controls and restarts the countdown to hiding them. An open row or menu, a
-    /// pointer on the bar or a drag keeps them up.
+    /// pointer on the bar keeps them up.
     private func reveal() {
         setControls(true)
         hideTask?.cancel()
         hideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(Self.idleHide))
-            guard !Task.isCancelled, row == nil, !overBar, !menuOpen, dropTarget == nil else { return }
+            guard !Task.isCancelled, row == nil, !overBar, !menuOpen else { return }
             setControls(false)
         }
     }
@@ -1621,7 +1581,7 @@ Expected: `build/Quadlink.app: replacing existing signature`.
 Launch it as in Task 4, Step 4, with the pointer over the window. Then check each of these:
 1. After 3 s with a still pointer, the bar, the numbers and the window buttons fade out over 0.4 s. Over the next 5 s, they stay out.
 2. Moving the pointer brings all three back in 0.15 s. Test this both with Quadlink active and with another app in front.
-3. They stay while a row is open, while a number's menu is open, while the pointer rests on the bar and during a drag.
+3. They stay while a row is open, while a number's menu is open, and while the pointer rests on the bar.
 4. A faded bar and faded numbers do not take clicks. A click there reaches the tile.
 
 If item 2 fails while another app is in front, `onContinuousHover` is not firing for an inactive window. In that case, add an `NSTrackingArea` with `[.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect]` to `ChromeView`. Pass each `mouseMoved` location, converted to the window's top-left points, through a closure `var onPointer: ((CGPoint?) -> Void)?` that `WindowChrome` takes as a second property. Then, in `WallView`, route that closure to the same code as the `.active` and `.ended` cases. Remove `hitTest` returning nil only if the tracking area needs it. Record the outcome in the commit message.
@@ -1751,7 +1711,7 @@ git -C ~/Developer/quadlink-mac worktree add /tmp/quadlink-baseline c5ea383
 make -C /tmp/quadlink-baseline app
 ```
 
-Run the baseline from `/tmp/quadlink-baseline/build/Quadlink.app` at the same `--size 1400 700`. Take screenshots of both apps: closed bar, layouts row, speaker row, a number's menu, and the glow. Put them side by side in the parity file. Fix every item that is not "pass" before you continue, in this task with its own commit, or report it to the owner if it needs a design decision.
+Run the baseline from `/tmp/quadlink-baseline/build/Quadlink.app` with `--args --size 1400 700` (its own argument), the SwiftUI app with `--args -windowSize 1400x700`. Take screenshots of both apps: closed bar, layouts row, speaker row, a number's menu, and the glow. Put them side by side in the parity file. Fix every item that is not "pass" before you continue, in this task with its own commit, or report it to the owner if it needs a design decision.
 
 - [ ] **Step 2: Measure power against the baseline**
 
@@ -1766,7 +1726,8 @@ secs() { /bin/ps -o time= -p "$1" | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) 
 for app in /tmp/quadlink-baseline/build/Quadlink.app ~/Developer/quadlink-mac/build/Quadlink.app \
            ~/Developer/quadlink-mac/build/Quadlink.app /tmp/quadlink-baseline/build/Quadlink.app; do
   pkill -f 'Quadlink.app/Contents/MacOS/Quadlink'; sleep 2
-  open -n "$app" --args --size 1400 700; sleep 20
+  case $app in /tmp/quadlink-baseline/*) open -n "$app" --args --size 1400 700 ;; *) open -n "$app" --args -windowSize 1400x700 ;; esac
+  sleep 20
   pid=$(pgrep -f 'Quadlink.app/Contents/MacOS/Quadlink' | head -1)
   a0=$(secs $pid); w0=$(secs $WS)
   $M pipe -s 60 -i 1000 > /tmp/qlpow.jsonl 2>/dev/null
@@ -1812,18 +1773,26 @@ make sweep 2>&1 | tail -3
 
 Expected: `Test run with 14 tests passed`, `build/Quadlink.app: replacing existing signature`, and the sweep reports no invariant failures.
 
-- [ ] **Step 5: Commit and record a new benchmark baseline**
+- [ ] **Step 5: Point the benchmark at the new size argument**
+
+In `bench/bench.py`, replace `proc = subprocess.Popen([str(APP), "--size", *SIZE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)` with:
+
+```python
+    proc = subprocess.Popen([str(APP), "-windowSize", "x".join(SIZE)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+```
+
+- [ ] **Step 6: Commit and record a new benchmark baseline**
 
 ```bash
 cd ~/Developer/quadlink-mac
-git add -A Package.swift Makefile docs
+git add -A Package.swift Makefile docs bench/bench.py
 git commit -m "Remove the AppKit app: the SwiftUI app passes the parity list and matches its power"
 make bench-accept REASON="SwiftUI interface"
 git add bench && git commit -m "Benchmark: baseline for the SwiftUI interface"
 git worktree remove /tmp/quadlink-baseline
 ```
 
-- [ ] **Step 6: Roll out to machina and carbon**
+- [ ] **Step 7: Roll out to machina and carbon**
 
 On machina: `pkill -f 'Quadlink.app/Contents/MacOS/Quadlink'; open ~/Developer/quadlink-mac/build/Quadlink.app`.
 
