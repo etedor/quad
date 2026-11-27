@@ -15,6 +15,7 @@ public final class TileModel {
     private var waiting: NSKeyValueObservation?
     private var status: NSKeyValueObservation?
     private var tracks: NSKeyValueObservation?
+    private var startup: Task<Void, Never>?
     // the playback time last seen advancing, and when; for the still-video check
     private var progress: (time: Double, at: Date) = (0, Date())
     private var reportedStill = false
@@ -97,11 +98,12 @@ public final class TileModel {
         lastFrame = nil
         // spatial audio processing costs a few percent of a core on the audio thread
         item.allowedAudioSpatializationFormats = []
-        // the default forward-buffer target is more than an LL-HLS item can hold at the live
-        // edge, so its buffer never reads full. AVFoundation's initial-likely-to-keep-up metric
-        // waits for a full buffer and keeps every request's URLSessionTaskMetrics until then:
-        // about 30 MB a minute per tile. 2 s sits just under what the relay keeps ahead
-        item.preferredForwardBufferDuration = 2
+        // AVFoundation's initial-likely-to-keep-up metric waits for the buffer to fill during
+        // startup and keeps every request's URLSessionTaskMetrics until then: about 30 MB a
+        // minute per tile. An LL-HLS item starts PART-HOLD-BACK (1.62 s at the relay) behind the
+        // live edge, so only a target below that fills; the default never does, and 2 s fills
+        // on about four starts in five
+        item.preferredForwardBufferDuration = 1.5
         observers = [
             NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main
@@ -132,6 +134,18 @@ public final class TileModel {
         }
         // HLS lists its tracks only once the stream loads, and again after a discontinuity
         tracks = item.observe(\.tracks) { [weak self] _, _ in self?.enableAudio() }
+        // until the startup metric fires, AVFoundation keeps every request's metrics; see
+        // preferredForwardBufferDuration above
+        startup?.cancel()
+        let made = Date()
+        startup = Task { [slot] in
+            do {
+                for try await _ in item.metrics(forType: AVMetricPlayerItemInitialLikelyToKeepUpEvent.self) {
+                    Self.log.notice("slot \(slot) startup metric after \(Date().timeIntervalSince(made), format: .fixed(precision: 1)) s")
+                    break
+                }
+            } catch {}
+        }
         player.replaceCurrentItem(with: item)
         player.play()
         progress = (0, Date())
