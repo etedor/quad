@@ -4,7 +4,7 @@ SwiftUI app for macOS 26 (`Quadlink.app`), with a platform-neutral core for futu
 
 ## Layout
 
-- `Sources/QuadlinkCore/`: `WallModel` (slot order, hidden slots, audio, layout choice, swap rules), `TileModel` (one AVPlayer per slot), `GlowRenderer` (Metal glow). No AppKit or UIKit imports.
+- `Sources/QuadlinkCore/`: `WallModel` (hidden slots, audio, layout choice), `WallState` (API payload, candidates, tile↔slot mapping, action bodies), `WallClient` (live events and actions), `TileModel` (one AVPlayer per slot), `GlowRenderer` (Metal glow). No AppKit or UIKit imports.
 - `Sources/Quadlink/`: the SwiftUI app, views and macOS-only parts.
 - `Sources/Zones/`: the layout engine. `zones-sweep` checks its rules.
 - `bench/`: the memory and CPU benchmark.
