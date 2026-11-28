@@ -14,7 +14,7 @@ public final class WallClient {
 
     @ObservationIgnored private let root: URL
     @ObservationIgnored private var events: Task<Void, Never>?
-    private static let log = Logger(subsystem: "net.et42.quadlink", category: "state")
+    private static let log = Logger(subsystem: "net.et42.quad", category: "state")
 
     /// `root` defaults to the host that serves the tiles.
     public init(root: URL = URL(string: "/", relativeTo: TileModel.baseURL)!.absoluteURL) {

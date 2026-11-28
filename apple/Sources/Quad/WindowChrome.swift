@@ -45,7 +45,7 @@ final class ChromeView: NSView {
             window.center()
         } else {
             // SwiftUI's frame save is off with `.restorationBehavior(.disabled)`, which the scene needs
-            window.setFrameAutosaveName("Quadlink")
+            window.setFrameAutosaveName("Quad")
         }
     }
 

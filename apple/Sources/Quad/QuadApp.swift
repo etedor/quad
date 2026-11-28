@@ -1,8 +1,8 @@
-import QuadlinkCore
+import QuadCore
 import SwiftUI
 
 @main
-struct QuadlinkApp: App {
+struct QuadApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = WallModel()
     @State private var client = WallClient()
@@ -16,13 +16,13 @@ struct QuadlinkApp: App {
 
     var body: some Scene {
         // one window: the wall is the app
-        Window("Quadlink", id: "wall") {
+        Window("Quad", id: "wall") {
             WallView(model: model, client: client, tiles: tiles)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 720)
         .restorationBehavior(.disabled)
-        .commands { QuadlinkCommands(model: model, client: client) }
+        .commands { QuadCommands(model: model, client: client) }
     }
 }
 

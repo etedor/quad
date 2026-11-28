@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import QuadlinkCore
+@testable import QuadCore
 
 // the contract's own fixture, read in place so the two never drift apart
 private func fixture() throws -> WallState {
@@ -49,4 +49,12 @@ private func fixture() throws -> WallState {
         == #"{"a":0,"action":"swap","b":3}"#)
     #expect(String(decoding: WallState.Action.place(channel: "echo", tile: 2).body, as: UTF8.self)
         == #"{"action":"place","channel":"echo","slot":1}"#)
+}
+
+@Test func entryInlinesTheCategory() throws {
+    let s = try fixture()
+    #expect(WallState.entry(for: 4, in: s).inline == "Charlie (Counter-Strike)")
+    #expect(WallState.entry(for: 2, in: s).inline == "Bravo")
+    #expect(WallState.entry(for: 3, in: s).inline == "Slot 3")
+    #expect(WallState.entry(for: 1, in: nil).inline == "Slot 1")
 }

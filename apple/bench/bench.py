@@ -1,4 +1,4 @@
-"""Measure the app's memory and CPU while it plays Quadlink's tiles, against a recorded baseline.
+"""Measure the app's memory and CPU while it plays Quad's tiles, against a recorded baseline.
 
     make bench                      measure and compare; exits 1 on a regression
     make bench-accept REASON="..."  measure and record the result as the new baseline
@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-APP = ROOT / "build/Quadlink.app/Contents/MacOS/Quadlink"
+APP = ROOT / "build/Quad.app/Contents/MacOS/Quad"
 BASELINE = ROOT / "bench/baseline.json"
 HISTORY = ROOT / "bench/history.md"
 INTERVAL = 5.0

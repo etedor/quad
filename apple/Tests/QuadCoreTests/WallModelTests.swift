@@ -1,11 +1,11 @@
 import CoreGraphics
 import Foundation
 import Testing
-@testable import QuadlinkCore
+@testable import QuadCore
 
 // an absolute suite name keeps the plist in the temporary folder, not ~/Library/Preferences
 private func fresh() -> UserDefaults {
-    UserDefaults(suiteName: NSTemporaryDirectory() + "quadlink-test-\(UUID().uuidString)")!
+    UserDefaults(suiteName: NSTemporaryDirectory() + "quad-test-\(UUID().uuidString)")!
 }
 
 @Test func startsSilent() {
@@ -72,4 +72,19 @@ private func fresh() -> UserDefaults {
     m.chooseAudio(3)
     #expect(m.audible == nil)
     #expect(m.audioItem(for: 3) == listen)
+}
+
+@Test func speakerButtonMutesAndUnmutesTheLastTile() {
+    let m = WallModel(defaults: fresh())
+    #expect(m.muteItem == .init(title: "Unmute", symbol: "speaker.slash"))
+    m.toggleMute()
+    #expect(m.audible == 1)
+    #expect(m.muteItem == .init(title: "Mute", symbol: "speaker.wave.2"))
+    m.chooseAudio(3)
+    m.toggleMute()
+    #expect(m.audible == nil)
+    #expect(m.audioItem(for: 3).title == "Listen")
+    m.toggleMute()
+    #expect(m.audible == 3)
+    #expect(m.audioItem(for: 3).title == "Mute")
 }

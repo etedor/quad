@@ -1,6 +1,6 @@
 import CoreGraphics
 import Testing
-@testable import QuadlinkCore
+@testable import QuadCore
 
 @Test func tilesThatFillTheViewLightNothing() {
     let size = CGSize(width: 1600, height: 900)

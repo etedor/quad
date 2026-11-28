@@ -49,23 +49,28 @@ public struct WallState: Decodable, Equatable {
             .filter { seen.insert($0.channel).inserted }
     }
 
-    /// One line of a swap menu: the tile it swaps with, the streamer and the category.
+    /// One line of a swap menu: a tile, its streamer and the category.
     public struct SwapEntry: Equatable {
         public let tile: Int
         public let title: String
         public let subtitle: String?
+
+        /// The title with the category in parentheses, for a label that has no subtitle.
+        public var inline: String { subtitle.map { "\(title) (\($0))" } ?? title }
     }
 
-    /// The other three tiles in order, for `tile`'s swap menu. Without a state, or for an empty
-    /// slot, an entry is just "Slot N".
-    public static func swapEntries(for tile: Int, in state: WallState?) -> [SwapEntry] {
-        WallModel.slots.filter { $0 != tile }.map { other in
-            let api = apiSlot(tile: other)
-            guard let s = state?.slots.first(where: { $0.slot == api }), let channel = s.channel else {
-                return SwapEntry(tile: other, title: "Slot \(other)", subtitle: nil)
-            }
-            return SwapEntry(tile: other, title: s.displayName ?? channel, subtitle: s.category)
+    /// The stream in `tile`. Without a state, or for an empty slot, it is just "Slot N".
+    public static func entry(for tile: Int, in state: WallState?) -> SwapEntry {
+        let api = apiSlot(tile: tile)
+        guard let s = state?.slots.first(where: { $0.slot == api }), let channel = s.channel else {
+            return SwapEntry(tile: tile, title: "Slot \(tile)", subtitle: nil)
         }
+        return SwapEntry(tile: tile, title: s.displayName ?? channel, subtitle: s.category)
+    }
+
+    /// The other three tiles in order, for `tile`'s swap menu.
+    public static func swapEntries(for tile: Int, in state: WallState?) -> [SwapEntry] {
+        WallModel.slots.filter { $0 != tile }.map { entry(for: $0, in: state) }
     }
 
     /// A `POST /api/actions` request, named by tile numbers.

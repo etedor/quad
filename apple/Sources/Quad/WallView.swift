@@ -1,7 +1,7 @@
-import QuadlinkCore
+import QuadCore
 import SwiftUI
 
-/// The window's content: Quadlink's tiles arranged by the ranked layouts for its size.
+/// The window's content: Quad's tiles arranged by the ranked layouts for its size.
 struct WallView: View {
     @Bindable var model: WallModel
     let client: WallClient
@@ -59,7 +59,7 @@ struct WallView: View {
             reveal()
         }
         .onChange(of: row) { reveal() }
-        .tint(.quadlinkPurple)
+        .tint(.quadPurple)
         // Escape backs out of an open row
         .focusable()
         .focusEffectDisabled()
