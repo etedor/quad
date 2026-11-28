@@ -75,7 +75,6 @@ struct ControlBar: View {
             ControlGroup {
                 ForEach(WallModel.slots, id: \.self) { s in
                     Toggle("\(s)", isOn: Binding(get: { model.audible == s }, set: { _ in model.chooseAudio(s) }))
-                        .disabled(model.hidden.contains(s))
                         .help("Hear tile \(s)")
                 }
             }

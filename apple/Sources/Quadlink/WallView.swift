@@ -86,7 +86,7 @@ struct WallView: View {
         ))
         // every tile's slot and frame: a new layout can keep the same slots and the same size
         .onChange(of: model.placements.map { [Double($0.slot), $0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }, initial: true) { sync() }
-        .onChange(of: model.heard, initial: true) { sync() }
+        .onChange(of: model.audible, initial: true) { sync() }
         .onChange(of: model.size) { sync() }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             tiles.forEach { $0.checkProgress() }
@@ -99,12 +99,12 @@ struct WallView: View {
         let shown = Set(model.placements.map(\.slot))
         for t in tiles {
             t.setShown(shown.contains(t.slot))
-            t.setAudible(model.heard == t.slot)
+            t.setAudible(model.audible == t.slot)
         }
         feed.size = model.size
         feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame) }
         feed.view?.relayout()
-        // a hidden slot's number is gone, and its last frame mustn't keep the controls up
+        // an off-screen slot's number is gone, and its last frame mustn't keep the controls up
         numberFrames = numberFrames.filter { shown.contains($0.key) }
     }
 
