@@ -9,7 +9,7 @@ Live streams on a four-picture wall: a server that picks channels and relays the
 | `api/` | the client API contract between server and clients | `quad-coordinator` |
 | `docs/` | cross-area docs: agents, handoff, plans | `quad-coordinator` |
 
-Each area has its own CLAUDE.md with build, test and style rules. The code still says "quadlink" in many places; the rename to "quad" is planned, not done.
+Each area has its own CLAUDE.md with build, test and style rules. The Apple app is renamed Quad. The server and duke still say "quadlink"; their rename is planned, not done.
 
 ## Agent rules
 

@@ -23,7 +23,7 @@ The quadlink session built this monorepo and hands its work to `quad-coordinator
 6. **Client API:** the first contract in `api/` is the read-only wall state with live updates. The Mac number menu needs it to list the live streams.
 7. **Native tvOS client:** it would let the TVs leave QuadStream and the `quadlink.<zone>` alias.
 8. **Watch items:**
-   - the slot-4 black tile: per-tile playback logging is in place, subsystem `net.et42.quadlink`;
+   - the slot-4 black tile: per-tile playback logging is in place, subsystem `net.et42.quad` (`net.et42.quadlink` before the rename);
    - a one-off memory jump from 96 to 151 MB at about 30 minutes, cause unknown.
 
 ## Hard-won facts
