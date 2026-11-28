@@ -4,7 +4,7 @@ This folder holds the contract between the server and the clients: endpoints, pa
 
 The contract uses the routes that the web UI uses. It names only the fields that clients use. The server can send more fields. A client must ignore fields that it does not know.
 
-Fixture: `fixtures/state.json` is one valid state payload. The server tests that its payload has every field that this contract names, with the named type. The clients test that they decode the fixture. The fixture has other fields too, which clients must ignore.
+Fixture: `fixtures/state.json` is one valid state payload. The server tests that its payload has every field that this contract names, with the named type, and that the slots are 0 to 3. The clients test that they decode the fixture. The fixture has other fields too, which clients must ignore.
 
 ## Version
 
@@ -40,8 +40,8 @@ The body is one JSON object:
 
 | Action | Body | Result |
 |---|---|---|
-| swap | `{"action": "swap", "a": 1, "b": 3}` | slots `a` and `b` change places |
-| place | `{"action": "place", "channel": "shroud", "slot": 2}` | the channel plays in the slot, and the server pins it there |
+| swap | `{"action": "swap", "a": 0, "b": 2}` | slots `a` and `b` change places |
+| place | `{"action": "place", "channel": "shroud", "slot": 1}` | the channel plays in the slot, and the server pins it there |
 
 If the action succeeds, the status is 200 and the body is the new state. If the action is not valid, the status is 400 and the body is `{"error": "<text>"}`. Show the error text to the user.
 
@@ -57,11 +57,11 @@ If the action succeeds, the status is 200 and the body is the new state. If the 
 
 ### Slot
 
-`slots` always has four entries, slots 1 to 4 in order. Client tile N plays slot N at `/streams/ll/N`.
+`slots` always has four entries, slots 0 to 3 in order. The API numbers slots from 0, and stream URLs number them from 1: slot N plays at `/streams/ll/N+1`. Clients show slot N as tile N+1. Every `slot`, `a` and `b` in the API uses the 0-based number.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `slot` | int | 1 to 4 |
+| `slot` | int | 0 to 3 |
 | `channel` | string or null | the channel key; null when the slot is empty |
 | `display_name` | string or null | the streamer name to show |
 | `category` | string or null | the game or category |
