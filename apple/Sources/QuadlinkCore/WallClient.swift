@@ -57,23 +57,23 @@ public final class WallClient {
         }
     }
 
-    /// Swaps the streams of slots `a` and `b` on the server.
+    /// Swaps the streams of tiles `a` and `b` on the server.
     public func swap(_ a: Int, _ b: Int) {
-        send(["action": "swap", "a": a, "b": b])
+        send(.swap(tile: a, with: b))
     }
 
-    /// Plays `channel` in `slot`; the server pins it there.
-    public func place(_ channel: String, in slot: Int) {
-        send(["action": "place", "channel": channel, "slot": slot])
+    /// Plays `channel` in `tile`; the server pins it there.
+    public func place(_ channel: String, in tile: Int) {
+        send(.place(channel: channel, tile: tile))
     }
 
     private struct Failure: Decodable { let error: String }
 
-    private func send(_ body: [String: Any]) {
+    private func send(_ action: WallState.Action) {
         var req = URLRequest(url: root.appending(path: "api/actions"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        req.httpBody = action.body
         Task {
             do {
                 let (data, response) = try await URLSession.shared.data(for: req)

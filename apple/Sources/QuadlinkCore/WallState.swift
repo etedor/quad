@@ -2,7 +2,12 @@ import Foundation
 
 /// The server's wall state: the fields `api/README.md` names. Decoding ignores the rest.
 public struct WallState: Decodable, Equatable {
+    /// The API numbers slots 0 to 3; the client shows tile N, plays `/streams/ll/N` and keeps
+    /// `WallModel.slots` 1 to 4. This is the one place that maps between them.
+    public static func apiSlot(tile: Int) -> Int { tile - 1 }
+
     public struct Slot: Decodable, Equatable {
+        /// 0-based; see `apiSlot(tile:)`.
         public let slot: Int
         public let channel: String?
         public let displayName: String?
@@ -14,6 +19,7 @@ public struct WallState: Decodable, Equatable {
         public let displayName: String
         public let category: String?
         public let state: String
+        /// 0-based; see `apiSlot(tile:)`.
         public let slot: Int?
         public let extra: Bool
         public let priority: Double?
@@ -43,21 +49,37 @@ public struct WallState: Decodable, Equatable {
             .filter { seen.insert($0.channel).inserted }
     }
 
-    /// One line of a swap menu: the slot it swaps with, the streamer and the category.
+    /// One line of a swap menu: the tile it swaps with, the streamer and the category.
     public struct SwapEntry: Equatable {
-        public let slot: Int
+        public let tile: Int
         public let title: String
         public let subtitle: String?
     }
 
-    /// The other three slots in slot order, for `slot`'s swap menu. Without a state, or for an
-    /// empty slot, an entry is just "Slot N".
-    public static func swapEntries(for slot: Int, in state: WallState?) -> [SwapEntry] {
-        WallModel.slots.filter { $0 != slot }.map { other in
-            guard let s = state?.slots.first(where: { $0.slot == other }), let channel = s.channel else {
-                return SwapEntry(slot: other, title: "Slot \(other)", subtitle: nil)
+    /// The other three tiles in order, for `tile`'s swap menu. Without a state, or for an empty
+    /// slot, an entry is just "Slot N".
+    public static func swapEntries(for tile: Int, in state: WallState?) -> [SwapEntry] {
+        WallModel.slots.filter { $0 != tile }.map { other in
+            let api = apiSlot(tile: other)
+            guard let s = state?.slots.first(where: { $0.slot == api }), let channel = s.channel else {
+                return SwapEntry(tile: other, title: "Slot \(other)", subtitle: nil)
             }
-            return SwapEntry(slot: other, title: s.displayName ?? channel, subtitle: s.category)
+            return SwapEntry(tile: other, title: s.displayName ?? channel, subtitle: s.category)
+        }
+    }
+
+    /// A `POST /api/actions` request, named by tile numbers.
+    public enum Action: Equatable {
+        case swap(tile: Int, with: Int)
+        case place(channel: String, tile: Int)
+
+        /// The JSON body, with 0-based API slots.
+        public var body: Data {
+            let json: [String: Any] = switch self {
+            case let .swap(a, b): ["action": "swap", "a": apiSlot(tile: a), "b": apiSlot(tile: b)]
+            case let .place(channel, tile): ["action": "place", "channel": channel, "slot": apiSlot(tile: tile)]
+            }
+            return try! JSONSerialization.data(withJSONObject: json, options: .sortedKeys)
         }
     }
 }

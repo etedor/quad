@@ -13,8 +13,8 @@ private func fixture() throws -> WallState {
 @Test func decodesTheFixture() throws {
     let s = try fixture()
     #expect(s.v == 3)
-    #expect(s.slots.map(\.slot) == [1, 2, 3, 4])
-    #expect(s.slots[0] == .init(slot: 1, channel: "alpha", displayName: "Alpha", category: "Valorant"))
+    #expect(s.slots.map(\.slot) == [0, 1, 2, 3])
+    #expect(s.slots[0] == .init(slot: 0, channel: "alpha", displayName: "Alpha", category: "Valorant"))
     #expect(s.slots[2].channel == nil)
     #expect(s.channels.count == 9)
 }
@@ -23,23 +23,30 @@ private func fixture() throws -> WallState {
     #expect(try fixture().candidates.map(\.channel) == ["echo", "delta", "hotel"])
 }
 
-@Test func swapEntriesListTheOtherSlotsInSlotOrder() throws {
+@Test func swapEntriesListTheOtherTilesInOrder() throws {
     let s = try fixture()
-    for slot in WallModel.slots {
-        #expect(WallState.swapEntries(for: slot, in: s).map(\.slot) == WallModel.slots.filter { $0 != slot })
+    for tile in WallModel.slots {
+        #expect(WallState.swapEntries(for: tile, in: s).map(\.tile) == WallModel.slots.filter { $0 != tile })
     }
     #expect(WallState.swapEntries(for: 1, in: s) == [
-        .init(slot: 2, title: "Bravo", subtitle: nil),
-        .init(slot: 3, title: "Slot 3", subtitle: nil),
-        .init(slot: 4, title: "Charlie", subtitle: "Counter-Strike"),
+        .init(tile: 2, title: "Bravo", subtitle: nil),
+        .init(tile: 3, title: "Slot 3", subtitle: nil),
+        .init(tile: 4, title: "Charlie", subtitle: "Counter-Strike"),
     ])
     #expect(WallState.swapEntries(for: 3, in: s).map(\.title) == ["Alpha", "Bravo", "Charlie"])
 }
 
 @Test func swapEntriesWithoutStateAreSlotNumbers() {
     #expect(WallState.swapEntries(for: 2, in: nil) == [
-        .init(slot: 1, title: "Slot 1", subtitle: nil),
-        .init(slot: 3, title: "Slot 3", subtitle: nil),
-        .init(slot: 4, title: "Slot 4", subtitle: nil),
+        .init(tile: 1, title: "Slot 1", subtitle: nil),
+        .init(tile: 3, title: "Slot 3", subtitle: nil),
+        .init(tile: 4, title: "Slot 4", subtitle: nil),
     ])
+}
+
+@Test func actionBodiesUseZeroBasedSlots() {
+    #expect(String(decoding: WallState.Action.swap(tile: 1, with: 4).body, as: UTF8.self)
+        == #"{"a":0,"action":"swap","b":3}"#)
+    #expect(String(decoding: WallState.Action.place(channel: "echo", tile: 2).body, as: UTF8.self)
+        == #"{"action":"place","channel":"echo","slot":1}"#)
 }

@@ -8,11 +8,11 @@ struct SwapItems: View {
     let slot: Int
 
     var body: some View {
-        ForEach(WallState.swapEntries(for: slot, in: client.state), id: \.slot) { e in
+        ForEach(WallState.swapEntries(for: slot, in: client.state), id: \.tile) { e in
             Button {
-                client.swap(slot, e.slot)
+                client.swap(slot, e.tile)
             } label: {
-                Label(e.title, systemImage: "\(e.slot).circle.fill")
+                Label(e.title, systemImage: "\(e.tile).circle.fill")
                 if let sub = e.subtitle { Text(sub) }
             }
         }
@@ -74,7 +74,7 @@ struct TileNumber: NSViewRepresentable {
                 item.target = self
                 item.subtitle = e.subtitle
                 if i == 0 { item.image = NSImage(systemSymbolName: "arrow.left.arrow.right", accessibilityDescription: "Swap") }
-                item.representedObject = [slot, e.slot]
+                item.representedObject = [slot, e.tile]
                 menu.addItem(item)
             }
             menu.addItem(.separator())
