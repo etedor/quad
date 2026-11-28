@@ -4,6 +4,7 @@ import SwiftUI
 /// The window's content: Quadlink's tiles arranged by the ranked layouts for its size.
 struct WallView: View {
     @Bindable var model: WallModel
+    let client: WallClient
     let tiles: [TileModel]
     @State private var feed = GlowFeed()
     @State private var row: BarRow?
@@ -29,7 +30,7 @@ struct WallView: View {
                     ForEach(model.placements.map(\.slot), id: \.self) { slot in
                         PlayerLayerView(player: tiles[slot - 1].player)
                             .overlay(alignment: .topTrailing) {
-                                TileNumber(model: model, slot: slot, active: controlsVisible)
+                                TileNumber(client: client, slot: slot, active: controlsVisible)
                                     .frame(width: TileNumber.side, height: TileNumber.side)
                                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("wall")) } action: { numberFrames[slot] = $0 }
                                     .padding()
@@ -69,6 +70,13 @@ struct WallView: View {
         .onAppear {
             focused = true
             reveal()
+            client.start()
+        }
+        .alert(
+            "The wall did not change",
+            isPresented: Binding(get: { client.actionError != nil }, set: { if !$0 { client.actionError = nil } })
+        ) {} message: {
+            Text(client.actionError ?? "")
         }
         .ignoresSafeArea()
         .background(WindowChrome(
