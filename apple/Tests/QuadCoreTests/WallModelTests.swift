@@ -73,3 +73,18 @@ private func fresh() -> UserDefaults {
     #expect(m.audible == nil)
     #expect(m.audioItem(for: 3) == listen)
 }
+
+@Test func speakerButtonMutesAndUnmutesTheLastTile() {
+    let m = WallModel(defaults: fresh())
+    #expect(m.muteItem == .init(title: "Unmute", symbol: "speaker.slash"))
+    m.toggleMute()
+    #expect(m.audible == 1)
+    #expect(m.muteItem == .init(title: "Mute", symbol: "speaker.wave.2"))
+    m.chooseAudio(3)
+    m.toggleMute()
+    #expect(m.audible == nil)
+    #expect(m.audioItem(for: 3).title == "Listen")
+    m.toggleMute()
+    #expect(m.audible == 3)
+    #expect(m.audioItem(for: 3).title == "Mute")
+}

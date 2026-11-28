@@ -99,6 +99,14 @@ public final class WallModel {
             : AudioItem(title: "Listen", symbol: "speaker.wave.2")
     }
 
+    /// The control bar's Speaker button, which calls `toggleMute`: the symbol shows the sound
+    /// now, and the title names what a click does.
+    public var muteItem: AudioItem {
+        audible == nil
+            ? AudioItem(title: "Unmute", symbol: "speaker.slash")
+            : AudioItem(title: "Mute", symbol: "speaker.wave.2")
+    }
+
     public func toggleMute() {
         setAudible(audible == nil ? lastAudible : nil)
     }

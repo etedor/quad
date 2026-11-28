@@ -3,8 +3,9 @@ import SwiftUI
 
 enum BarRow { case layouts }
 
-/// The control bar: one glass capsule with the Layouts button. It puts the row of layouts in the
-/// capsule in its place, and a Close circle appears beside it. The pieces of glass share a
+/// The control bar: one glass capsule with the Speaker and Layouts buttons. Speaker mutes or
+/// unmutes at once; Layouts puts the row of layouts in the capsule in its place, and a Close
+/// circle appears beside it. The pieces of glass share a
 /// container, so they morph into one another.
 struct ControlBar: View {
     @Bindable var model: WallModel
@@ -43,6 +44,10 @@ struct ControlBar: View {
         switch row {
         case nil:
             HStack(spacing: 18) {
+                let mute = model.muteItem
+                Button { model.toggleMute() } label: { Image(systemName: mute.symbol) }
+                    .help(mute.title)
+                    .accessibilityLabel(mute.title)
                 Button { show(.layouts) } label: { Image(systemName: "rectangle.split.2x2") }
                     .help("Layouts")
                     .accessibilityLabel("Layouts")
