@@ -69,6 +69,10 @@ POLL = 0.5
 # so its filler waits that much longer. Lower turns more source hiccups into
 # filler blips
 FILL_AFTER = 0.5
+# FILL_AFTER at a channel change, where the edge waits on the new channel's fetch
+# and ffmpeg start (often 0.3-0.7s). Channel changes are frequent: filler at each
+# slow one would cost a blip and a cushion grown to CUSHION_MAX
+SPLICE_AFTER = 1.0
 # seconds between two filler checks
 GUARD_TICK = 0.1
 # segments a playlist lists, and how many of the newest list their parts
@@ -513,6 +517,8 @@ class _Slot:
         self._backing_off = False
         # the last part's release waited on the release line, not on catch-up
         self._line_bound = False
+        # a channel change dropped the old channel's queue; no part of the new one cut yet
+        self._splicing = False
         # the cushion this slot keeps, its measured lateness, and when it last moved
         self.cushion_target = CUSHION
         self.lateness = Lateness()
@@ -940,6 +946,7 @@ class _Slot:
                 dropped_parts=dropped,
                 cushion=round(cushion, 2),
             )
+            self._splicing = True
         await self._end_run(cut=cut)
         run = _Run(self.ll.ffmpeg if audio else None, identity, self._on_parts)
         try:
@@ -1040,6 +1047,7 @@ class _Slot:
             if not seg.parts and not seg.wall:
                 seg.wall = time.time() + (release - now)
             seg.parts.append(_Part(part.data, part.duration, part.independent, release))
+            self._splicing = False
             if part.last:
                 seg.complete = True
                 self.target = max(self.target, math.ceil(seg.duration - 0.001))
@@ -1291,9 +1299,10 @@ class _Slot:
         # a startup lead sits in the player's buffer on top of its hold-back, less
         # what the edge has since fallen behind the line; the player rides that out
         extra = max(0.0, (self._player_at - start) - (due - (start + media)))
+        wait = max(SPLICE_AFTER, FILL_AFTER + extra) if self._splicing else FILL_AFTER + extra
         # filler after filler opens a tick early and goes out at due: any wait here
         # runs the edge slower than real time and drains the player until it stalls
-        if now < (due - GUARD_TICK if chained else due + FILL_AFTER + extra):
+        if now < (due - GUARD_TICK if chained else due + wait):
             return
         filler = self.ll.filler_parts()
         if not filler:
@@ -1303,6 +1312,7 @@ class _Slot:
                 "relay ll filler",
                 slot=self.slot,
                 stalled=round(now - due, 2),
+                splice=self._splicing,
             )
             self._note_stall(now)
             # the stall is lateness the window may not show: a new run follows

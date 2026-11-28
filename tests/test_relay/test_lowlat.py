@@ -424,6 +424,30 @@ class TestFiller:
         seg = state.segs[-1]
         assert seg.filler and seg.parts[0].release == pytest.approx(due + 0.3)
 
+    @pytest.mark.parametrize("late, sent", [(0.8, False), (1.5, True)])
+    async def test_a_splice_gets_its_own_allowance(self, late, sent):
+        state, cuts = self._stalled()
+        state.ll.ffmpeg = None
+        target = state.cushion_target
+        due = self._edge(state, 100.0)
+        await state._new_run("other", False, True, True)
+        now = due
+        while now < due + late - 1e-9:
+            state._fill(now)
+            now += lowlat.GUARD_TICK
+        fillers = [s for s in state.segs if s.filler]
+        assert bool(fillers) == sent
+        if sent:
+            first = fillers[0].parts[0].release
+            assert first == pytest.approx(due)
+            assert state.cushion_target > target
+        else:
+            # no filler, no growth: the wait was the new channel's start, not lateness
+            assert state.cushion_target == target
+        # the new channel's first part ends the splice: stalls get FILL_AFTER again
+        cuts.cut(now)
+        assert not state._splicing
+
     def test_an_edge_stood_still_past_any_hold_back_is_not_owed(self):
         state, _ = self._stalled()
         due = self._edge(state, 100.0)
