@@ -20,7 +20,8 @@ releasing the excess faster would only move it into the player.
 
 QuadStream rebuilds any player that stalls, so a slot never lets its parts run
 dry: once the cushion is empty and the next part is FILL_AFTER seconds past
-its release, filler parts go out.
+its release, filler parts go out, on the schedule the missing parts had, and
+more filler follows back to back until video returns.
 """
 
 import asyncio
@@ -61,9 +62,13 @@ PART_TARGET = 0.54
 PART_HOLD_BACK = 3 * PART_TARGET
 # seconds between source playlist fetches; the relay caches them for 1s
 POLL = 0.5
-# seconds the released edge may stand still before filler goes out, inside
-# PART-HOLD-BACK so the player never stalls
-FILL_AFTER = 1.0
+# seconds the released edge may stand still before filler goes out. A player holds
+# PART-HOLD-BACK less a part (~1.1s) when the next part is due; filler lands within
+# FILL_AFTER + GUARD_TICK, leaving ~0.5s for its request and the decoder's restart
+# at the discontinuity. Lower turns more source hiccups into filler blips
+FILL_AFTER = 0.5
+# seconds between two filler checks
+GUARD_TICK = 0.1
 # segments a playlist lists, and how many of the newest list their parts
 WINDOW = 10
 PARTS_FOR = 4
@@ -1270,41 +1275,49 @@ class _Slot:
     async def _guard(self) -> None:
         loop = asyncio.get_running_loop()
         while True:
-            await asyncio.sleep(0.1)
-            last = self._last_part()
-            now = loop.time()
-            # the cushion is empty and the next part is FILL_AFTER past its release
-            due = last.release + min(last.duration, PART_TARGET) if last else now
-            if last is None or now < due + FILL_AFTER:
-                continue
-            filler = self.ll.filler_parts()
-            if not filler:
-                continue
-            if not self.segs[-1].filler:
-                logger.info(
-                    "relay ll filler",
-                    slot=self.slot,
-                    stalled=round(now - due, 2),
-                )
-                self._note_stall(now)
-                # the stall is lateness the window may not show: a new run follows
-                self._move_target(
-                    min(CUSHION_MAX, self.cushion_target + (now - due)), now, "filler"
-                )
-            seg = self._open(now, filler=True)
-            # paced like video, so returning video drops what is not out yet
-            release = now
-            seg.wall = time.time()
-            for part in filler:
-                seg.parts.append(_Part(part.data, part.duration, part.independent, release))
-                release += part.duration
-            # the player plays filler as media: it counts on the release line
-            self._schedule(seg.duration)
-            seg.complete = True
-            # each filler repeats the same timestamps (see playlist.add_filler)
-            self.pending_disc = True
-            # video joining after filler must start at a keyframe
-            self.need_independent = True
+            await asyncio.sleep(GUARD_TICK)
+            self._fill(loop.time())
+
+    def _fill(self, now: float) -> None:
+        """Send filler once the cushion is empty and the next part FILL_AFTER past due."""
+        last = self._last_part()
+        if last is None:
+            return
+        due = last.release + min(last.duration, PART_TARGET)
+        chained = self.segs[-1].filler
+        # filler after filler opens a tick early and goes out at due: any wait here
+        # runs the edge slower than real time and drains the player until it stalls
+        if now < (due - GUARD_TICK if chained else due + FILL_AFTER):
+            return
+        filler = self.ll.filler_parts()
+        if not filler:
+            return
+        if not chained:
+            logger.info(
+                "relay ll filler",
+                slot=self.slot,
+                stalled=round(now - due, 2),
+            )
+            self._note_stall(now)
+            # the stall is lateness the window may not show: a new run follows
+            self._move_target(min(CUSHION_MAX, self.cushion_target + (now - due)), now, "filler")
+        seg = self._open(now, filler=True)
+        # scheduled from due, not now: the parts owed since then go out at once and
+        # give back the buffer the stall took, but no more, as the edge is then where
+        # real time puts it. an edge still past any player's hold-back is not owed
+        release = max(due, now - PART_HOLD_BACK)
+        seg.wall = time.time() + (release - now)
+        # paced like video, so returning video drops what is not out yet
+        for part in filler:
+            seg.parts.append(_Part(part.data, part.duration, part.independent, release))
+            release += part.duration
+        # the player plays filler as media: it counts on the release line
+        self._schedule(seg.duration)
+        seg.complete = True
+        # each filler repeats the same timestamps (see playlist.add_filler)
+        self.pending_disc = True
+        # video joining after filler must start at a keyframe
+        self.need_independent = True
 
     # serving
 

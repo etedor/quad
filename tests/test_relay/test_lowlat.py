@@ -329,6 +329,69 @@ class TestCushion:
         assert first.disc and first.parts[0].release - 10.1 <= PART_TARGET
 
 
+class TestFiller:
+    """The guard's filler while the source is away, on a fake clock."""
+
+    @staticmethod
+    def _stalled() -> tuple[lowlat._Slot, Cuts]:
+        state = _slot()
+        filler = [Part(0, b"", 0.5, k == 0, k == 3) for k in range(4)]
+        state.ll = types.SimpleNamespace(filler_parts=lambda: filler)
+        cuts = Cuts(state)
+        # video up to 10s, then nothing
+        cuts.cut(0.0, 5)
+        cuts.run(0.5, 8.0)
+        return state, cuts
+
+    @staticmethod
+    def _edge(state: lowlat._Slot, now: float) -> float:
+        """Loop time the released media runs out, played at real time."""
+        return max(
+            p.release + min(p.duration, PART_TARGET)
+            for s in state.segs
+            for p in s.parts
+            if p.release <= now
+        )
+
+    def test_filler_keeps_the_edge_at_real_time(self):
+        state, _ = self._stalled()
+        due = self._edge(state, 100.0)
+        first = None
+        for i in range(600):
+            now = 8.0 + i * lowlat.GUARD_TICK
+            state._fill(now)
+            if first is None and state.segs[-1].filler:
+                first = now
+            edge = self._edge(state, now)
+            # never stands still past FILL_AFTER, never runs ahead of the schedule
+            assert edge >= now - lowlat.FILL_AFTER - lowlat.GUARD_TICK - 1e-6, now
+            assert edge <= now + PART_TARGET + 1e-6, now
+        assert first is not None and first <= due + lowlat.FILL_AFTER + lowlat.GUARD_TICK + 1e-6
+        # one 2s filler per 2s
+        fillers = [s for s in state.segs if s.filler]
+        assert all(
+            b.parts[0].release - a.parts[0].release == pytest.approx(2.0)
+            for a, b in zip(fillers, fillers[1:], strict=False)
+        )
+        assert self._edge(state, now) == pytest.approx(now, abs=PART_TARGET)
+
+    def test_the_first_filler_gives_back_the_stall(self):
+        state, _ = self._stalled()
+        due = self._edge(state, 100.0)
+        now = due + lowlat.FILL_AFTER + lowlat.GUARD_TICK
+        state._fill(now)
+        seg = state.segs[-1]
+        assert seg.filler and seg.parts[0].release == pytest.approx(due)
+        # the parts owed since due are out at once
+        assert seg.released(now) == 2
+
+    def test_an_edge_stood_still_past_any_hold_back_is_not_owed(self):
+        state, _ = self._stalled()
+        due = self._edge(state, 100.0)
+        state._fill(due + 10.0)
+        assert state.segs[-1].parts[0].release == pytest.approx(due + 10.0 - PART_HOLD_BACK)
+
+
 def _numbers(text: str) -> dict[int, int]:
     """Segment number -> discontinuity number, as RFC 8216 6.2.2 counts them."""
     msn = int(re.search(r"MEDIA-SEQUENCE:(\d+)", text).group(1))
