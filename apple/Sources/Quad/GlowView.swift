@@ -1,4 +1,4 @@
-import QuadlinkCore
+import QuadCore
 import SwiftUI
 
 /// What the glow draws from: the lit tiles and the view's size, kept current by WallView.

@@ -2,16 +2,16 @@ import AVFoundation
 import Foundation
 import os
 
-/// One of Quadlink's four slots: a player that rebuilds itself on a stall, as QuadStream does.
+/// One of Quad's four slots: a player that rebuilds itself on a stall, as QuadStream does.
 public final class TileModel {
     public let slot: Int
     public let player = AVPlayer()
     public static var baseURL = URL(string: "https://quadlink.et42.net/streams/ll/")!
 
     private var observers: [NSObjectProtocol] = []
-    // `log show --predicate 'subsystem == "net.et42.quadlink"'` reads a tile's history; notice level
+    // `log show --predicate 'subsystem == "net.et42.quad"'` reads a tile's history; notice level
     // keeps it on disk, where info would live only in memory
-    private static let log = Logger(subsystem: "net.et42.quadlink", category: "tile")
+    private static let log = Logger(subsystem: "net.et42.quad", category: "tile")
     private var waiting: NSKeyValueObservation?
     private var status: NSKeyValueObservation?
     private var tracks: NSKeyValueObservation?

@@ -1,9 +1,9 @@
-import QuadlinkCore
+import QuadCore
 import SwiftUI
 
 /// The View menu: layouts, swaps and which slot is heard. Every control on
 /// the wall has its command here, as the HIG asks.
-struct QuadlinkCommands: Commands {
+struct QuadCommands: Commands {
     @Bindable var model: WallModel
     let client: WallClient
 

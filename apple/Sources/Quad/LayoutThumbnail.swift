@@ -1,11 +1,11 @@
 import AppKit
-import QuadlinkCore
+import QuadCore
 import SwiftUI
 import Zones
 
 extension Color {
     /// The web UI's --twitch purple; on dark, its lighter mix with white (--accent-ink there).
-    static let quadlinkPurple = Color(nsColor: NSColor(name: "QuadlinkPurple") { appearance in
+    static let quadPurple = Color(nsColor: NSColor(name: "QuadPurple") { appearance in
         appearance.bestMatch(from: [.darkAqua, .vibrantDark]) != nil
             ? NSColor(srgbRed: 0xBD / 255, green: 0x91 / 255, blue: 0xFF / 255, alpha: 1)
             : NSColor(srgbRed: 0x91 / 255, green: 0x47 / 255, blue: 0xFF / 255, alpha: 1)

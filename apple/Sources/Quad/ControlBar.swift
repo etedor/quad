@@ -1,4 +1,4 @@
-import QuadlinkCore
+import QuadCore
 import SwiftUI
 
 enum BarRow { case layouts }

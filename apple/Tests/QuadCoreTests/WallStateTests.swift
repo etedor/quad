@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import QuadlinkCore
+@testable import QuadCore
 
 // the contract's own fixture, read in place so the two never drift apart
 private func fixture() throws -> WallState {

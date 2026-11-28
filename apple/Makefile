@@ -1,7 +1,7 @@
 CONFIG ?= release
 # the app the bundle carries
-PRODUCT ?= Quadlink
-APP := build/Quadlink.app
+PRODUCT ?= Quad
+APP := build/Quad.app
 
 .PHONY: app run sweep bench bench-accept clean
 
@@ -10,7 +10,7 @@ app:
 	swift build -c $(CONFIG) --product $(PRODUCT)
 	mkdir -p $(APP)/Contents/MacOS
 	cp Info.plist $(APP)/Contents/Info.plist
-	cp .build/$(CONFIG)/$(PRODUCT) $(APP)/Contents/MacOS/Quadlink
+	cp .build/$(CONFIG)/$(PRODUCT) $(APP)/Contents/MacOS/Quad
 	codesign --force --sign - $(APP)
 
 run: app

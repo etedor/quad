@@ -1,5 +1,5 @@
 import AppKit
-import QuadlinkCore
+import QuadCore
 import SwiftUI
 
 /// The other three slots, in slot order, each swapping its stream with `slot`'s on the server.
