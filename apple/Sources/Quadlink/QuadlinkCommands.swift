@@ -18,7 +18,13 @@ struct QuadlinkCommands: Commands {
             }
             Menu("Swap") {
                 ForEach(model.placements.map(\.slot), id: \.self) { slot in
-                    Menu("Slot \(slot)") { SwapItems(client: client, slot: slot) }
+                    // a submenu's label shows no subtitle, so the category goes in parentheses
+                    let e = WallState.entry(for: slot, in: client.state)
+                    Menu {
+                        SwapItems(client: client, slot: slot)
+                    } label: {
+                        Label(e.inline, systemImage: "\(slot).circle.fill")
+                    }
                 }
             }
             Divider()
