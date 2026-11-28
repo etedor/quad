@@ -51,10 +51,10 @@ private func fixture() throws -> WallState {
         == #"{"action":"place","channel":"echo","slot":1}"#)
 }
 
-@Test func entryInlinesTheCategory() throws {
+@Test func entryNamesTheStreamInATile() throws {
     let s = try fixture()
-    #expect(WallState.entry(for: 4, in: s).inline == "Charlie (Counter-Strike)")
-    #expect(WallState.entry(for: 2, in: s).inline == "Bravo")
-    #expect(WallState.entry(for: 3, in: s).inline == "Slot 3")
-    #expect(WallState.entry(for: 1, in: nil).inline == "Slot 1")
+    #expect(WallState.entry(for: 4, in: s) == .init(tile: 4, title: "Charlie", subtitle: "Counter-Strike"))
+    #expect(WallState.entry(for: 2, in: s) == .init(tile: 2, title: "Bravo", subtitle: nil))
+    #expect(WallState.entry(for: 3, in: s) == .init(tile: 3, title: "Slot 3", subtitle: nil))
+    #expect(WallState.entry(for: 1, in: nil) == .init(tile: 1, title: "Slot 1", subtitle: nil))
 }

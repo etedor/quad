@@ -87,6 +87,7 @@ struct TileNumber: NSViewRepresentable {
                 let item = NSMenuItem(title: e.title, action: #selector(swap(_:)), keyEquivalent: "")
                 item.target = self
                 item.subtitle = e.subtitle
+                item.image = NSImage(systemSymbolName: "\(e.tile).circle.fill", accessibilityDescription: nil)
                 item.representedObject = [slot, e.tile]
                 swaps.addItem(item)
             }

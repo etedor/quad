@@ -54,9 +54,6 @@ public struct WallState: Decodable, Equatable {
         public let tile: Int
         public let title: String
         public let subtitle: String?
-
-        /// The title with the category in parentheses, for a label that has no subtitle.
-        public var inline: String { subtitle.map { "\(title) (\($0))" } ?? title }
     }
 
     /// The stream in `tile`. Without a state, or for an empty slot, it is just "Slot N".

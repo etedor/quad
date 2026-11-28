@@ -18,12 +18,12 @@ struct QuadCommands: Commands {
             }
             Menu("Swap") {
                 ForEach(model.placements.map(\.slot), id: \.self) { slot in
-                    // a submenu's label shows no subtitle, so the category goes in parentheses
                     let e = WallState.entry(for: slot, in: client.state)
                     Menu {
                         SwapItems(client: client, slot: slot)
                     } label: {
-                        Label(e.inline, systemImage: "\(slot).circle.fill")
+                        Label(e.title, systemImage: "\(slot).circle.fill")
+                        if let sub = e.subtitle { Text(sub) }
                     }
                 }
             }
