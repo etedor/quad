@@ -1242,6 +1242,10 @@ async def _oldest_edge(state: lowlat._Slot, seconds: float) -> float:
 
 async def test_a_hinted_segment_is_cut_as_it_is_written(setup):
     relay, add, client, ll = setup
+    # encoding a source blocks the loop: under load, long enough mid-test to stall
+    # the edge into filler
+    hinted_source = add("hinted", count=16)
+    hinted_source.announce = "hint"
     plain = relay.source = add("plain", count=16)
     plain.announce = "none"
     await _playlist(client)
@@ -1250,8 +1254,6 @@ async def test_a_hinted_segment_is_cut_as_it_is_written(setup):
     # listed only once complete, a segment arrives whole: the newest media ages a
     # full segment between arrivals
     finished_only = await _oldest_edge(state, 5)
-    hinted_source = add("hinted", count=16)
-    hinted_source.announce = "hint"
     relay.source = hinted_source
     await asyncio.sleep(4)
     # hinted, it streams in as encoded: the newest media is never more than a part old
