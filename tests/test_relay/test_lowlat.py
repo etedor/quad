@@ -1230,13 +1230,11 @@ async def test_a_hinted_segment_is_cut_as_it_is_written(setup):
     hinted_source.announce = "hint"
     relay.source = hinted_source
     await asyncio.sleep(4)
-    # filler at the splice is down to how fast the new run starts, not to hinting
-    spliced = [seg for seg in state.segs if seg.filler]
     # hinted, it streams in as encoded: the newest media is never more than a part old
     hinted = await _oldest_edge(state, 5)
     assert finished_only > 1.5, finished_only
     assert hinted < 1.0, hinted
-    assert all(any(seg is s for s in spliced) for seg in state.segs if seg.filler)
+    assert not any(seg.filler for seg in state.segs)
 
 
 class TestLateness:
