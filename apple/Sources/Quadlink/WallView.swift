@@ -30,7 +30,7 @@ struct WallView: View {
                     ForEach(model.placements.map(\.slot), id: \.self) { slot in
                         PlayerLayerView(player: tiles[slot - 1].player)
                             .overlay(alignment: .topTrailing) {
-                                TileNumber(client: client, slot: slot, active: controlsVisible)
+                                TileNumber(model: model, client: client, slot: slot, active: controlsVisible)
                                     .frame(width: TileNumber.side, height: TileNumber.side)
                                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("wall")) } action: { numberFrames[slot] = $0 }
                                     .padding()

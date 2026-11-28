@@ -61,3 +61,15 @@ private func fresh() -> UserDefaults {
     m.choose(index: one)
     #expect(m.placements.map(\.slot) == [1])
 }
+
+@Test func audioItemIsMuteOnlyOnTheHeardTile() {
+    let m = WallModel(defaults: fresh())
+    let listen = WallModel.AudioItem(title: "Listen", symbol: "speaker.wave.2")
+    let mute = WallModel.AudioItem(title: "Mute", symbol: "speaker.slash")
+    #expect(WallModel.slots.map(m.audioItem(for:)) == [listen, listen, listen, listen])
+    m.chooseAudio(3)
+    #expect(WallModel.slots.map(m.audioItem(for:)) == [listen, listen, mute, listen])
+    m.chooseAudio(3)
+    #expect(m.audible == nil)
+    #expect(m.audioItem(for: 3) == listen)
+}
