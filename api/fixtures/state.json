@@ -3,15 +3,15 @@
   "refreshed_at": 1795900000,
   "quadstream": "ok",
   "slots": [
-    {"slot": 1, "channel": "alpha", "display_name": "Alpha", "title": "Ranked", "category": "Valorant", "viewers": 1200, "started_at": 1795890000, "pinned": false, "reserved_for": null, "hold": null, "still": "/api/slots/1/still.jpg?c=alpha"},
-    {"slot": 2, "channel": "bravo", "display_name": "Bravo", "title": "Finals", "category": null, "viewers": 800, "started_at": 1795891000, "pinned": true, "reserved_for": null, "hold": null, "still": "/api/slots/2/still.jpg?c=bravo"},
-    {"slot": 3, "channel": null, "display_name": null, "title": null, "category": null, "viewers": null, "started_at": null, "pinned": false, "reserved_for": null, "hold": null, "still": null},
-    {"slot": 4, "channel": "charlie", "display_name": "Charlie", "title": "Day 2", "category": "Counter-Strike", "viewers": 50000, "started_at": 1795880000, "pinned": false, "reserved_for": null, "hold": null, "still": "/api/slots/4/still.jpg?c=charlie"}
+    {"slot": 0, "channel": "alpha", "display_name": "Alpha", "title": "Ranked", "category": "Valorant", "viewers": 1200, "started_at": 1795890000, "pinned": false, "reserved_for": null, "hold": null, "still": "/api/slots/0/still.jpg?c=alpha"},
+    {"slot": 1, "channel": "bravo", "display_name": "Bravo", "title": "Finals", "category": null, "viewers": 800, "started_at": 1795891000, "pinned": true, "reserved_for": null, "hold": null, "still": "/api/slots/1/still.jpg?c=bravo"},
+    {"slot": 2, "channel": null, "display_name": null, "title": null, "category": null, "viewers": null, "started_at": null, "pinned": false, "reserved_for": null, "hold": null, "still": null},
+    {"slot": 3, "channel": "charlie", "display_name": "Charlie", "title": "Day 2", "category": "Counter-Strike", "viewers": 50000, "started_at": 1795880000, "pinned": false, "reserved_for": null, "hold": null, "still": "/api/slots/3/still.jpg?c=charlie"}
   ],
   "channels": [
-    {"channel": "alpha", "display_name": "Alpha", "title": "Ranked", "category": "Valorant", "viewers": 1200, "started_at": 1795890000, "state": "live", "slot": 1, "pin_slot": null, "live": true, "extra": false, "priorities": [50], "priority": 50, "reason": null, "thumbnail": null},
-    {"channel": "bravo", "display_name": "Bravo", "title": "Finals", "category": null, "viewers": 800, "started_at": 1795891000, "state": "live", "slot": 2, "pin_slot": 2, "live": true, "extra": false, "priorities": [40], "priority": 40, "reason": null, "thumbnail": null},
-    {"channel": "charlie", "display_name": "Charlie", "title": "Day 2", "category": "Counter-Strike", "viewers": 50000, "started_at": 1795880000, "state": "live", "slot": 4, "pin_slot": null, "live": true, "extra": false, "priorities": [90], "priority": 90, "reason": null, "thumbnail": null},
+    {"channel": "alpha", "display_name": "Alpha", "title": "Ranked", "category": "Valorant", "viewers": 1200, "started_at": 1795890000, "state": "live", "slot": 0, "pin_slot": null, "live": true, "extra": false, "priorities": [50], "priority": 50, "reason": null, "thumbnail": null},
+    {"channel": "bravo", "display_name": "Bravo", "title": "Finals", "category": null, "viewers": 800, "started_at": 1795891000, "state": "live", "slot": 1, "pin_slot": 1, "live": true, "extra": false, "priorities": [40], "priority": 40, "reason": null, "thumbnail": null},
+    {"channel": "charlie", "display_name": "Charlie", "title": "Day 2", "category": "Counter-Strike", "viewers": 50000, "started_at": 1795880000, "state": "live", "slot": 3, "pin_slot": null, "live": true, "extra": false, "priorities": [90], "priority": 90, "reason": null, "thumbnail": null},
     {"channel": "delta", "display_name": "Delta", "title": "Chill", "category": "Minecraft", "viewers": 300, "started_at": 1795895000, "state": "live", "slot": null, "pin_slot": null, "live": true, "extra": false, "priorities": [30], "priority": 30, "reason": null, "thumbnail": null},
     {"channel": "echo", "display_name": "Echo", "title": "Scrims", "category": "Overwatch 2", "viewers": 900, "started_at": 1795896000, "state": "live", "slot": null, "pin_slot": null, "live": true, "extra": false, "priorities": [70], "priority": 70, "reason": null, "thumbnail": null},
     {"channel": "delta", "display_name": "Delta", "title": "Chill", "category": "Minecraft", "viewers": 300, "started_at": 1795895000, "state": "live", "slot": null, "pin_slot": null, "live": true, "extra": false, "priorities": [10], "priority": 10, "reason": null, "thumbnail": null},
