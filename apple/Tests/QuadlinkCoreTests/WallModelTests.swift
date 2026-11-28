@@ -8,30 +8,17 @@ private func fresh() -> UserDefaults {
     UserDefaults(suiteName: NSTemporaryDirectory() + "quadlink-test-\(UUID().uuidString)")!
 }
 
-@Test func startsInSlotOrderAndSilent() {
+@Test func startsSilent() {
     let m = WallModel(defaults: fresh())
-    #expect(m.visible == [1, 2, 3, 4])
-    #expect(m.hidden.isEmpty)
     #expect(m.audible == nil)
     #expect(m.lastAudible == 1)
 }
 
 @Test func restoresSavedState() {
     let d = fresh()
-    d.set([2], forKey: "hidden")
     d.set(3, forKey: "audible")
     let m = WallModel(defaults: d)
-    #expect(m.hidden == [2])
     #expect(m.audible == 3)
-}
-
-@Test func hiddenSlotIsNotHeard() {
-    let m = WallModel(defaults: fresh())
-    m.setAudible(2)
-    m.toggleHidden(2)
-    #expect(m.heard == nil)
-    m.toggleHidden(2)
-    #expect(m.heard == 2)
 }
 
 @Test func chooseAudioTogglesAndMuteRemembers() {
@@ -46,15 +33,15 @@ private func fresh() -> UserDefaults {
     #expect(m.audible == nil)
 }
 
-@Test func placementsPutTheFirstVisibleSlotInTheLargestTile() {
+@Test func placementsPutSlotOneInTheLargestTile() {
     let m = WallModel(defaults: fresh())
     m.resize(to: CGSize(width: 1600, height: 900))
     let p = m.placements
     #expect(!p.isEmpty)
-    #expect(p.first?.slot == m.visible.first)
+    #expect(p.first?.slot == 1)
     let largest = p.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
     #expect(largest?.slot == p.first?.slot)
-    #expect(Set(p.map(\.slot)).isSubset(of: Set(m.visible)))
+    #expect(p.map(\.slot) == Array(WallModel.slots.prefix(p.count)))
 }
 
 @Test func chosenLayoutSurvivesAResize() {
@@ -65,4 +52,12 @@ private func fresh() -> UserDefaults {
     m.resize(to: CGSize(width: 1680, height: 945))
     let now = m.layout!
     #expect(now.sig == picked.sig || now.kind == picked.kind)
+}
+
+@Test func aLayoutWithFewerTilesShowsTheFirstSlots() throws {
+    let m = WallModel(defaults: fresh())
+    m.resize(to: CGSize(width: 1600, height: 900))
+    let one = try #require(m.layouts.firstIndex { $0.count == 1 })
+    m.choose(index: one)
+    #expect(m.placements.map(\.slot) == [1])
 }

@@ -70,7 +70,7 @@ public final class TileModel {
         if on {
             restart("shown")
         } else {
-            Self.log.notice("slot \(self.slot) stopped: hidden")
+            Self.log.notice("slot \(self.slot) stopped: off screen")
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = []
             player.replaceCurrentItem(with: nil)

@@ -3,7 +3,7 @@ import Foundation
 import Observation
 import Zones
 
-/// What this device shows: which slots are hidden, which one is heard and which layout. The
+/// What this device shows: which slot is heard and which layout. The
 /// state is local to the device; the relay never sees it. Which stream plays in a slot is the
 /// server's, through `WallClient`.
 @Observable
@@ -12,7 +12,6 @@ public final class WallModel {
     /// The smallest stream still worth watching on these displays, in points.
     public static let minWidth = 360.0
 
-    public private(set) var hidden: Set<Int>
     /// The slot chosen to be heard, or nil for silence.
     public private(set) var audible: Int?
     /// The slot that Mute brings back.
@@ -25,7 +24,6 @@ public final class WallModel {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        hidden = Set(defaults.array(forKey: "hidden") as? [Int] ?? []).intersection(Self.slots)
         let heard = defaults.integer(forKey: "audible")
         audible = Self.slots.contains(heard) ? heard : nil
         lastAudible = Self.slots.contains(heard) ? heard : 1
@@ -34,21 +32,15 @@ public final class WallModel {
         }
     }
 
-    /// Slots shown, in slot order: the first fills the largest tile.
-    public var visible: [Int] { Self.slots.filter { !hidden.contains($0) } }
-
-    /// The slot heard: the audible one, unless it is hidden.
-    public var heard: Int? { audible.flatMap { hidden.contains($0) ? nil : $0 } }
-
     public var layout: Layout? { index < layouts.count ? layouts[index] : nil }
 
-    /// Each shown slot and its tile, in points from the top-left corner.
+    /// Each shown slot and its tile, in points from the top-left corner. Slots fill the tiles in
+    /// slot order, largest first; a layout with fewer tiles leaves the last slots off screen.
     public var placements: [(slot: Int, frame: CGRect)] {
         guard let l = layout else { return [] }
-        let shown = visible
         return zoneOrder(l).enumerated().map { rank, zi in
             let r = l.streams[zi]
-            return (shown[rank], CGRect(x: r.x, y: r.y, width: r.w, height: r.h))
+            return (Self.slots[rank], CGRect(x: r.x, y: r.y, width: r.w, height: r.h))
         }
     }
 
@@ -60,11 +52,11 @@ public final class WallModel {
     }
 
     private func relayout() {
-        if visible.isEmpty || size.width <= 0 || size.height <= 0 {
+        if size.width <= 0 || size.height <= 0 {
             layouts = []
         } else {
             layouts = rank(
-                width: size.width, height: size.height, count: visible.count,
+                width: size.width, height: size.height, count: Self.slots.count,
                 options: LayoutOptions(minWidth: Self.minWidth)
             )
         }
@@ -81,12 +73,6 @@ public final class WallModel {
         chosen = (layouts[index].sig, layouts[index].kind)
         defaults.set(layouts[index].sig, forKey: "sig")
         defaults.set(layouts[index].kind, forKey: "kind")
-    }
-
-    public func toggleHidden(_ slot: Int) {
-        if hidden.contains(slot) { hidden.remove(slot) } else { hidden.insert(slot) }
-        defaults.set(hidden.sorted(), forKey: "hidden")
-        relayout()
     }
 
     public func setAudible(_ slot: Int?) {
