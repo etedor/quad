@@ -16,7 +16,7 @@ private func fixture() throws -> WallState {
     #expect(s.slots.map(\.slot) == [0, 1, 2, 3])
     #expect(s.slots[0] == .init(slot: 0, channel: "alpha", displayName: "Alpha", category: "Valorant"))
     #expect(s.slots[2].channel == nil)
-    #expect(s.channels.count == 9)
+    #expect(s.channels.count == 8)
 }
 
 @Test func candidatesFollowTheContractRule() throws {

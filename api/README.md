@@ -68,14 +68,14 @@ If the action succeeds, the status is 200 and the body is the new state. If the 
 
 ### Channel
 
-`channels` holds every channel in the server's config, and the channels added from Explore. One channel can have more than one entry, because the config can list it in more than one group.
+`channels` holds every channel in the server's config, and the channels added from Explore. Each channel has one entry, also when the config lists it in more than one group.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `channel` | string | the channel key, for `place` |
 | `display_name` | string | the streamer name to show |
 | `category` | string or null | the game or category |
-| `state` | string | `live`, `offline`, `no video`, `rejected` or `lookup failed` |
+| `state` | string | `in quad` when a slot plays it; else `live`, `offline`, `no video`, `rejected` or `lookup failed` |
 | `slot` | int or null | the slot that plays it; null when no slot plays it |
 | `extra` | bool | true when it comes from Explore, not from the config |
 | `priority` | number or null | higher is better |
@@ -85,8 +85,7 @@ If the action succeeds, the status is 200 and the body is the new state. If the 
 A candidate is a channel that a client can place in a slot. The Apple "More" menu shows the candidates. The web UI rail uses the same rule, and its filters can also show offline channels. The rule:
 
 1. Use only entries with `extra` false, `slot` null and `state` `live`.
-2. Sort them by `priority`, highest first. A null priority goes last.
-3. Keep only the first entry for each `channel`.
+2. Sort them by `priority`, highest first. A null priority goes last. Equal priorities keep payload order.
 
 In the fixture, the candidates are `echo`, `delta` and `hotel`, in that order.
 
