@@ -2,4 +2,92 @@
 
 This folder holds the contract between the server and the clients: endpoints, payloads and live updates. Only `quad-coordinator` edits it. The server implements the contract, and the clients consume it. Each side keeps tests against it.
 
-The contract does not exist yet. The first version describes the read-only wall state and its live updates. The Apple client's number menu needs this data to list the live streams.
+The contract uses the routes that the web UI uses. It names only the fields that clients use. The server can send more fields. A client must ignore fields that it does not know.
+
+Fixture: `fixtures/state.json` is one valid state payload. The server tests that its payload has every field that this contract names, with the named type. The clients test that they decode the fixture. The fixture has other fields too, which clients must ignore.
+
+## Version
+
+The state payload has `"v": 3`. When the server changes a field that this contract names, it increases `v`, and this contract changes first.
+
+## Access
+
+The routes below need no page token when the request has no `Origin` header and no `Sec-Fetch-Site` header. A native client sends neither header.
+
+A browser request still needs the page token, and all other web UI checks stay the same. The host check applies to all requests.
+
+A POST request must have the content type `application/json`.
+
+## Routes
+
+| Method | Path | Use |
+|---|---|---|
+| GET | `/api/state` | the current state, one JSON object |
+| GET | `/api/events` | live state, as server-sent events |
+| POST | `/api/actions` | change the wall; the response is the new state |
+
+The base URL is the server's host, for example `https://quadlink.et42.net`.
+
+### `GET /api/events`
+
+The response is `text/event-stream`. Each event has one `data:` line that holds the full state, the same as `GET /api/state`. The first event comes immediately after the client connects. After that, an event comes only when the state changes, and two events come at least 0.25 s apart.
+
+When there are no changes for 15 s, the server sends a comment line (`: keepalive`). If the connection stops, the client connects again after 2 s.
+
+### `POST /api/actions`
+
+The body is one JSON object:
+
+| Action | Body | Result |
+|---|---|---|
+| swap | `{"action": "swap", "a": 1, "b": 3}` | slots `a` and `b` change places |
+| place | `{"action": "place", "channel": "shroud", "slot": 2}` | the channel plays in the slot, and the server pins it there |
+
+If the action succeeds, the status is 200 and the body is the new state. If the action is not valid, the status is 400 and the body is `{"error": "<text>"}`. Show the error text to the user.
+
+## State payload
+
+```
+{
+  "v": 3,
+  "slots":    [ Slot, Slot, Slot, Slot ],
+  "channels": [ Channel, ... ]
+}
+```
+
+### Slot
+
+`slots` always has four entries, slots 1 to 4 in order. Client tile N plays slot N at `/streams/ll/N`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `slot` | int | 1 to 4 |
+| `channel` | string or null | the channel key; null when the slot is empty |
+| `display_name` | string or null | the streamer name to show |
+| `category` | string or null | the game or category |
+
+### Channel
+
+`channels` holds every channel in the server's config, and the channels added from Explore. One channel can have more than one entry, because the config can list it in more than one group.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `channel` | string | the channel key, for `place` |
+| `display_name` | string | the streamer name to show |
+| `category` | string or null | the game or category |
+| `state` | string | `live`, `offline`, `no video`, `rejected` or `lookup failed` |
+| `slot` | int or null | the slot that plays it; null when no slot plays it |
+| `extra` | bool | true when it comes from Explore, not from the config |
+| `priority` | number or null | higher is better |
+
+## Candidates
+
+A candidate is a channel that a client can place in a slot. The Apple "More" menu shows the candidates. The web UI rail uses the same rule, and its filters can also show offline channels. The rule:
+
+1. Use only entries with `extra` false, `slot` null and `state` `live`.
+2. Sort them by `priority`, highest first. A null priority goes last.
+3. Keep only the first entry for each `channel`.
+
+In the fixture, the candidates are `echo`, `delta` and `hotel`, in that order.
+
+A planned change adds fallback channels. Clients then show a fallback channel only when fewer than four channels that are not fallback channels are live. This contract changes before that work starts.
