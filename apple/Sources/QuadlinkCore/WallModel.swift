@@ -86,6 +86,19 @@ public final class WallModel {
         setAudible(audible == slot ? nil : slot)
     }
 
+    /// A tile number menu's audio item: Listen makes the tile the one heard, and Mute, on the
+    /// heard tile, silences it. Both call `chooseAudio`.
+    public struct AudioItem: Equatable {
+        public let title: String
+        public let symbol: String
+    }
+
+    public func audioItem(for slot: Int) -> AudioItem {
+        audible == slot
+            ? AudioItem(title: "Mute", symbol: "speaker.slash")
+            : AudioItem(title: "Listen", symbol: "speaker.wave.2")
+    }
+
     public func toggleMute() {
         setAudible(audible == nil ? lastAudible : nil)
     }

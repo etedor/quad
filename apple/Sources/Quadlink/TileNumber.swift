@@ -22,6 +22,7 @@ struct SwapItems: View {
 /// A tile's slot number, hosting AppKit's own glass circle button: its glass adapts the disc and
 /// digit to the picture beneath, which SwiftUI's Menu label does not.
 struct TileNumber: NSViewRepresentable {
+    let model: WallModel
     let client: WallClient
     let slot: Int
     /// False while the controls are faded out.
@@ -52,32 +53,44 @@ struct TileNumber: NSViewRepresentable {
 
     func updateNSView(_ b: NSButton, context: Context) {
         // a faded number stays in the tree for its fade; its tooltip mustn't show over video
-        b.toolTip = active ? "Swap Slot \(slot)" : nil
+        b.toolTip = active ? "Listen or Swap" : nil
+        context.coordinator.model = model
         context.coordinator.client = client
         context.coordinator.active = active
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(client: client) }
+    func makeCoordinator() -> Coordinator { Coordinator(model: model, client: client) }
 
     @MainActor
     final class Coordinator: NSObject {
+        var model: WallModel
         var client: WallClient
         var active = true
-        init(client: WallClient) { self.client = client }
+        init(model: WallModel, client: WallClient) {
+            self.model = model
+            self.client = client
+        }
 
-        /// The menu a tile's number opens: the other three slots' streams, in slot order, to swap
-        /// with this tile's, then "More" with the candidates to place in it.
-        private func swapMenu(for slot: Int) -> NSMenu {
+        /// The menu a tile's number opens: Listen or Mute for this tile, then Swap with the other
+        /// three tiles' streams and "More" with the candidates to place in it.
+        private func numberMenu(for slot: Int) -> NSMenu {
             let menu = NSMenu()
-            for (i, e) in WallState.swapEntries(for: slot, in: client.state).enumerated() {
+            let a = model.audioItem(for: slot)
+            let audio = NSMenuItem(title: a.title, action: #selector(chooseAudio(_:)), keyEquivalent: "")
+            audio.target = self
+            audio.image = NSImage(systemSymbolName: a.symbol, accessibilityDescription: nil)
+            audio.tag = slot
+            menu.addItem(audio)
+
+            let swaps = NSMenu()
+            for e in WallState.swapEntries(for: slot, in: client.state) {
                 let item = NSMenuItem(title: e.title, action: #selector(swap(_:)), keyEquivalent: "")
                 item.target = self
                 item.subtitle = e.subtitle
-                if i == 0 { item.image = NSImage(systemSymbolName: "arrow.left.arrow.right", accessibilityDescription: "Swap") }
                 item.representedObject = [slot, e.tile]
-                menu.addItem(item)
+                swaps.addItem(item)
             }
-            menu.addItem(.separator())
+            swaps.addItem(.separator())
             // with no submenu and no action, autoenabling greys it out
             let more = NSMenuItem(title: "More", action: nil, keyEquivalent: "")
             if let candidates = client.state?.candidates, !candidates.isEmpty {
@@ -92,7 +105,11 @@ struct TileNumber: NSViewRepresentable {
                 }
                 more.submenu = sub
             }
-            menu.addItem(more)
+            swaps.addItem(more)
+            let swap = NSMenuItem(title: "Swap", action: nil, keyEquivalent: "")
+            swap.image = NSImage(systemSymbolName: "arrow.left.arrow.right", accessibilityDescription: nil)
+            swap.submenu = swaps
+            menu.addItem(swap)
             return menu
         }
 
@@ -100,9 +117,13 @@ struct TileNumber: NSViewRepresentable {
             // a faded number takes no clicks; SwiftUI's hit-test gate needn't reach the hosted button
             guard active else { return }
             sender.highlight(true)
-            swapMenu(for: sender.tag)
+            numberMenu(for: sender.tag)
                 .popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
             sender.highlight(false)
+        }
+
+        @objc private func chooseAudio(_ sender: NSMenuItem) {
+            model.chooseAudio(sender.tag)
         }
 
         @objc private func swap(_ sender: NSMenuItem) {

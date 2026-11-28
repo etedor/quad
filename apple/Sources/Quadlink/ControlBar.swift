@@ -1,11 +1,11 @@
 import QuadlinkCore
 import SwiftUI
 
-enum BarRow { case layouts, audio }
+enum BarRow { case layouts }
 
-/// The control bar: one glass capsule with the Layouts and Speaker buttons. Either button puts
-/// its row of choices in the capsule in their place, and a Close circle appears beside it. The
-/// pieces of glass share a container, so they morph into one another.
+/// The control bar: one glass capsule with the Layouts button. It puts the row of layouts in the
+/// capsule in its place, and a Close circle appears beside it. The pieces of glass share a
+/// container, so they morph into one another.
 struct ControlBar: View {
     @Bindable var model: WallModel
     @Binding var row: BarRow?
@@ -46,14 +46,6 @@ struct ControlBar: View {
                 Button { show(.layouts) } label: { Image(systemName: "rectangle.split.2x2") }
                     .help("Layouts")
                     .accessibilityLabel("Layouts")
-                Button { show(.audio) } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: model.audible == nil ? "speaker.slash" : "speaker.wave.2")
-                        if let a = model.audible { Text("\(a)") }
-                    }
-                }
-                .help("Audio")
-                .accessibilityLabel("Audio")
             }
             .buttonStyle(.borderless)
             .font(.system(size: 15))
@@ -69,21 +61,10 @@ struct ControlBar: View {
             .labelsHidden()
             .controlSize(.large)
             .fixedSize()
-        case .audio:
-            // one slot heard or none: a slot's toggle makes it the only one heard, and the heard
-            // slot's toggle silences it
-            ControlGroup {
-                ForEach(WallModel.slots, id: \.self) { s in
-                    Toggle("\(s)", isOn: Binding(get: { model.audible == s }, set: { _ in model.chooseAudio(s) }))
-                        .help("Hear tile \(s)")
-                }
-            }
-            .controlSize(.large)
-            .fixedSize()
         }
     }
 
-    /// Opens a row, swaps it for the other, or closes it. With Reduce Motion the glass changes
+    /// Opens the row or closes it. With Reduce Motion the glass changes
     /// at once and only the contents fade.
     private func show(_ next: BarRow?) {
         withAnimation(Self.rowAnimation(reduceMotion: reduceMotion)) { row = next }
