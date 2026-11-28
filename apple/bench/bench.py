@@ -28,6 +28,10 @@ HISTORY = ROOT / "bench/history.md"
 INTERVAL = 5.0
 # window size and visibility change how much video memory the players hold
 SIZE = ("1280", "720")
+# the wall state the app would otherwise read from the owner's saved settings; arguments win over
+# them without changing them. A saved layout that the bench size doesn't offer falls back to the
+# first one ranked, which can be a single stream
+WALL = ["-order", "(1,2,3,4)", "-hidden", "()", "-audible", "0", "-sig", "h(v(L,L),v(L,L))", "-kind", "4 streams, 4 large"]
 
 # a regression is a rise beyond both a relative and an absolute margin, so noise on small
 # numbers does not trip it
@@ -65,7 +69,7 @@ def measure(seconds: float, warmup: float) -> dict:
     subprocess.run(["make", "-C", str(ROOT), "app", "CONFIG=release"], check=True, capture_output=True)
     subprocess.run(["pkill", "-f", str(APP)], capture_output=True)
     time.sleep(1)
-    proc = subprocess.Popen([str(APP), "-windowSize", "x".join(SIZE)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen([str(APP), "-windowSize", "x".join(SIZE), *WALL], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(warmup)
         t0, c0 = time.monotonic(), cpu_seconds(proc.pid)
