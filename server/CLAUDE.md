@@ -4,6 +4,8 @@ Companion to QuadStream for Apple tvOS.
 
 ## Development
 
+Run every command from `server/`; the nix flake lives here (duke uses `?dir=server`).
+
 ```bash
 nix develop           # enter dev shell
 pytest                # run tests
