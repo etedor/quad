@@ -180,6 +180,16 @@ async def client(webui: WebUI) -> AsyncIterator[TestClient]:
         yield c
 
 
+# what the quadlink page's own fetches carry; a native client sends neither header
+BROWSER = {"Sec-Fetch-Site": "same-origin"}
+# the client API contract's routes (api/README.md)
+NATIVE = [
+    ("GET", "/api/state", None),
+    ("GET", "/api/events", None),
+    ("POST", "/api/actions", {"action": "swap", "a": 0, "b": 2}),
+]
+
+
 def _auth(webui: WebUI, **extra: str) -> dict[str, str]:
     return {TOKEN_HEADER: webui.token, **extra}
 
@@ -197,12 +207,15 @@ def _data(event: bytes) -> dict[str, Any]:
 
 class TestGuards:
     async def test_state_needs_the_token_header(self, client: TestClient, webui: WebUI) -> None:
-        assert (await client.get("/api/state")).status == 403
-        assert (await client.get(f"/api/state?token={webui.token}")).status == 403
-        assert (await client.get("/api/state", headers=_auth(webui))).status == 200
+        assert (await client.get("/api/state", headers=BROWSER)).status == 403
+        resp = await client.get(f"/api/state?token={webui.token}", headers=BROWSER)
+        assert resp.status == 403
+        assert (await client.get("/api/state", headers=_auth(webui, **BROWSER))).status == 200
 
     async def test_actions_need_the_token_header(self, client: TestClient, webui: WebUI) -> None:
-        resp = await client.post(f"/api/actions?token={webui.token}", json={"action": "unpin_all"})
+        resp = await client.post(
+            f"/api/actions?token={webui.token}", json={"action": "unpin_all"}, headers=BROWSER
+        )
         assert resp.status == 403
         resp = await client.post(
             "/api/actions",
@@ -214,9 +227,9 @@ class TestGuards:
     async def test_events_take_the_token_as_a_query_parameter(
         self, client: TestClient, webui: WebUI
     ) -> None:
-        assert (await client.get("/api/events")).status == 403
-        assert (await client.get("/api/events?token=wrong")).status == 403
-        resp = await client.get(f"/api/events?token={webui.token}")
+        assert (await client.get("/api/events", headers=BROWSER)).status == 403
+        assert (await client.get("/api/events?token=wrong", headers=BROWSER)).status == 403
+        resp = await client.get(f"/api/events?token={webui.token}", headers=BROWSER)
         assert resp.status == 200
         resp.close()
 
@@ -258,6 +271,126 @@ class TestGuards:
             "/api/slots/0/still.jpg?c=a", headers=headers, allow_redirects=False
         )
         assert resp.status == 403
+
+
+class TestNativeAccess:
+    @pytest.mark.parametrize("method, path, body", NATIVE)
+    async def test_a_native_client_needs_no_token(
+        self, client: TestClient, method: str, path: str, body: dict[str, Any] | None
+    ) -> None:
+        resp = await client.request(method, path, json=body)
+        assert resp.status == 200
+        resp.close()
+
+    @pytest.mark.parametrize(
+        "method, path",
+        [
+            ("GET", "/api/explore/categories"),
+            ("GET", "/api/config"),
+            ("POST", "/api/validate"),
+            # HEAD is not in the contract
+            ("HEAD", "/api/state"),
+        ],
+    )
+    async def test_other_routes_still_need_the_token(
+        self, client: TestClient, method: str, path: str
+    ) -> None:
+        body = {} if method == "POST" else None
+        assert (await client.request(method, path, json=body)).status == 403
+
+    @pytest.mark.parametrize("method, path, body", NATIVE)
+    @pytest.mark.parametrize(
+        "browser",
+        [
+            {"Sec-Fetch-Site": "same-origin"},
+            {"Sec-Fetch-Site": "none"},
+            {"Origin": "same"},
+        ],
+    )
+    async def test_a_browser_still_needs_the_token(
+        self,
+        client: TestClient,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None,
+        browser: dict[str, str],
+    ) -> None:
+        if browser.get("Origin") == "same":
+            browser = {"Origin": str(client.make_url("")).rstrip("/")}
+        resp = await client.request(method, path, json=body, headers=browser)
+        assert resp.status == 403
+        assert "page token" in (await resp.json())["error"]
+
+    @pytest.mark.parametrize("method, path, body", NATIVE)
+    async def test_a_native_client_still_gets_the_host_check(
+        self, client: TestClient, method: str, path: str, body: dict[str, Any] | None
+    ) -> None:
+        resp = await client.request(
+            method, path, json=body, headers={"Host": "rebind.evil.example"}
+        )
+        assert resp.status == 403
+
+    async def test_a_native_post_must_be_json(self, client: TestClient) -> None:
+        resp = await client.post(
+            "/api/actions",
+            data='{"action": "unpin_all"}',
+            headers={"Content-Type": "text/plain"},
+        )
+        assert resp.status == 415
+
+
+# a copy of api/fixtures/state.json: duke's nix build sees only server/
+FIXTURE = Path(__file__).parent / "fixtures" / "api_state.json"
+CONTRACT_FIXTURE = Path(__file__).parents[2] / "api" / "fixtures" / "state.json"
+# the fields api/README.md names, with their types; None marks "or null"
+SLOT_FIELDS: dict[str, tuple[type, ...]] = {
+    "slot": (int,),
+    "channel": (str, type(None)),
+    "display_name": (str, type(None)),
+    "category": (str, type(None)),
+}
+CHANNEL_FIELDS: dict[str, tuple[type, ...]] = {
+    "channel": (str,),
+    "display_name": (str,),
+    "category": (str, type(None)),
+    "state": (str,),
+    "slot": (int, type(None)),
+    "extra": (bool,),
+    "priority": (int, float, type(None)),
+}
+
+
+def _check_fields(entry: dict[str, Any], fields: dict[str, tuple[type, ...]]) -> None:
+    for name, types in fields.items():
+        assert name in entry, name
+        value = entry[name]
+        # bool is an int to isinstance; only a bool field takes one
+        assert isinstance(value, types) and (bool in types or not isinstance(value, bool)), (
+            name,
+            value,
+        )
+
+
+class TestContract:
+    def _check(self, body: dict[str, Any]) -> None:
+        assert body["v"] == 3
+        assert [slot["slot"] for slot in body["slots"]] == [0, 1, 2, 3]
+        for slot in body["slots"]:
+            _check_fields(slot, SLOT_FIELDS)
+        assert body["channels"]
+        for channel in body["channels"]:
+            _check_fields(channel, CHANNEL_FIELDS)
+
+    def test_the_fixture_has_the_named_fields(self) -> None:
+        self._check(json.loads(FIXTURE.read_text()))
+
+    @pytest.mark.skipif(not CONTRACT_FIXTURE.exists(), reason="outside the monorepo")
+    def test_the_fixture_copy_matches_the_contract(self) -> None:
+        assert FIXTURE.read_bytes() == CONTRACT_FIXTURE.read_bytes()
+
+    async def test_the_payload_has_the_named_fields(self, client: TestClient) -> None:
+        resp = await client.get("/api/state")
+        self._check(await resp.json())
 
 
 class TestState:

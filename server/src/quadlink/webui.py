@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from ruamel.yaml import YAML
 
 from quadlink import __version__
-from quadlink.api import EVENTS_PATH, STILL_PATH, Dashboard, DashboardAPI
+from quadlink.api import EVENTS_PATH, NATIVE_ROUTES, STILL_PATH, Dashboard, DashboardAPI
 from quadlink.config.loader import ConfigLoader
 from quadlink.config.models import Config
 from quadlink.relay.server import SlotRelay
@@ -208,6 +208,11 @@ class WebUI:
             return _deny(415, "the request body must be JSON (application/json)")
         # <img> cannot send the token; the same-origin check above keeps other sites out
         if STILL_PATH.fullmatch(path):
+            return None
+        # no browser header: a native client. a browser too old to send either still
+        # needs the JSON preflight above to POST, and any LAN program can read the
+        # token from the page anyway
+        if fetch_site is None and origin is None and (request.method, path) in NATIVE_ROUTES:
             return None
         sent = request.headers.get(TOKEN_HEADER)
         if sent is None and path == EVENTS_PATH:

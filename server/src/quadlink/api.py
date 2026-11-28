@@ -1,7 +1,8 @@
 """Dashboard API: state snapshot, live events, operator actions, slot stills and Explore.
 
 The web UI's request guard covers every route here; nothing in this module checks
-the caller.
+the caller. The guard lets a native client, which sends no browser headers, reach
+NATIVE_ROUTES without the page token (see api/README.md, Access).
 """
 
 import asyncio
@@ -24,6 +25,8 @@ logger = structlog.get_logger()
 
 API_VERSION = 3
 EVENTS_PATH = "/api/events"
+# the client API contract's routes (api/README.md), as (method, path)
+NATIVE_ROUTES = frozenset({("GET", "/api/state"), ("GET", EVENTS_PATH), ("POST", "/api/actions")})
 STILL_PATH = re.compile(r"/api/slots/[^/]+/still\.jpg")
 
 # seconds without an event before a comment line keeps proxies from closing the stream
