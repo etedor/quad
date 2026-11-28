@@ -65,7 +65,9 @@ POLL = 0.5
 # seconds the released edge may stand still before filler goes out. A player holds
 # PART-HOLD-BACK less a part (~1.1s) when the next part is due; filler lands within
 # FILL_AFTER + GUARD_TICK, leaving ~0.5s for its request and the decoder's restart
-# at the discontinuity. Lower turns more source hiccups into filler blips
+# at the discontinuity. A player that got a startup lead holds that much more,
+# so its filler waits that much longer. Lower turns more source hiccups into
+# filler blips
 FILL_AFTER = 0.5
 # seconds between two filler checks
 GUARD_TICK = 0.1
@@ -1285,9 +1287,13 @@ class _Slot:
             return
         due = last.release + min(last.duration, PART_TARGET)
         chained = self.segs[-1].filler
+        start, media = self._line or (due, 0.0)
+        # a startup lead sits in the player's buffer on top of its hold-back, less
+        # what the edge has since fallen behind the line; the player rides that out
+        extra = max(0.0, (self._player_at - start) - (due - (start + media)))
         # filler after filler opens a tick early and goes out at due: any wait here
         # runs the edge slower than real time and drains the player until it stalls
-        if now < (due - GUARD_TICK if chained else due + FILL_AFTER):
+        if now < (due - GUARD_TICK if chained else due + FILL_AFTER + extra):
             return
         filler = self.ll.filler_parts()
         if not filler:
@@ -1304,8 +1310,9 @@ class _Slot:
         seg = self._open(now, filler=True)
         # scheduled from due, not now: the parts owed since then go out at once and
         # give back the buffer the stall took, but no more, as the edge is then where
-        # real time puts it. an edge still past any player's hold-back is not owed
-        release = max(due, now - PART_HOLD_BACK)
+        # real time puts it. an edge still past any player's hold-back is not owed,
+        # nor is media before the line of a player that started during the stall
+        release = max(due, now - PART_HOLD_BACK, start + media)
         seg.wall = time.time() + (release - now)
         # paced like video, so returning video drops what is not out yet
         for part in filler:

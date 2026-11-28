@@ -385,6 +385,45 @@ class TestFiller:
         # the parts owed since due are out at once
         assert seg.released(now) == 2
 
+    @pytest.mark.parametrize("cold", [False, True])
+    def test_filler_waits_out_the_buffer_a_startup_lead_gave(self, cold):
+        state = _slot()
+        filler = [Part(0, b"", 0.5, k == 0, k == 3) for k in range(4)]
+        state.ll = types.SimpleNamespace(filler_parts=lambda: filler)
+        cuts = Cuts(state)
+        if cold:
+            # the lead puts the cut parts in the player's buffer at once
+            state.player_start(0.0)
+        cuts.cut(0.0, 5)
+        cuts.run(0.5, 6.0)
+        if not cold:
+            # the slot already lists its hold-back: no lead
+            state.player_start(6.0)
+        cuts.run(6.0, 10.0)
+        lead = state._player_at - state._line[0]
+        assert lead == pytest.approx(STARTUP_HOLD if cold else 0.0, abs=PART_TARGET)
+        due = self._edge(state, 100.0)
+        first = None
+        for i in range(100):
+            now = 10.0 + i * lowlat.GUARD_TICK
+            state._fill(now)
+            if state.segs[-1].filler:
+                first = now
+                break
+        assert first is not None
+        assert due + lowlat.FILL_AFTER + lead - 1e-6 <= first
+        assert first <= due + lowlat.FILL_AFTER + lead + lowlat.GUARD_TICK + 1e-6
+        # never ahead of real time
+        assert self._edge(state, first) <= first + PART_TARGET + 1e-6
+
+    def test_filler_for_a_player_started_in_the_stall_starts_at_its_line(self):
+        state, _ = self._stalled()
+        due = self._edge(state, 100.0)
+        state.player_start(due + 0.3)
+        state._fill(due + 0.3 + lowlat.FILL_AFTER + lowlat.GUARD_TICK)
+        seg = state.segs[-1]
+        assert seg.filler and seg.parts[0].release == pytest.approx(due + 0.3)
+
     def test_an_edge_stood_still_past_any_hold_back_is_not_owed(self):
         state, _ = self._stalled()
         due = self._edge(state, 100.0)
