@@ -5,6 +5,7 @@ import SwiftUI
 struct QuadlinkApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = WallModel()
+    @State private var client = WallClient()
     @State private var tiles = WallModel.slots.map { TileModel(slot: $0) }
 
     init() {
@@ -16,12 +17,12 @@ struct QuadlinkApp: App {
     var body: some Scene {
         // one window: the wall is the app
         Window("Quadlink", id: "wall") {
-            WallView(model: model, tiles: tiles)
+            WallView(model: model, client: client, tiles: tiles)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 720)
         .restorationBehavior(.disabled)
-        .commands { QuadlinkCommands(model: model) }
+        .commands { QuadlinkCommands(model: model, client: client) }
     }
 }
 

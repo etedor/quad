@@ -2,24 +2,18 @@ import AppKit
 import QuadlinkCore
 import SwiftUI
 
-/// Swaps two slots on this device, moving the tiles unless Reduce Motion is on.
-func animatedSwap(_ model: WallModel, _ a: Int, _ b: Int) {
-    let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    withAnimation(still ? nil : .easeInOut(duration: 0.3)) { model.swap(a, b) }
-}
-
-/// The other three slots, in slot order, each swapping its stream into `slot`'s tile.
+/// The other three slots, in slot order, each swapping its stream with `slot`'s on the server.
 struct SwapItems: View {
-    @Bindable var model: WallModel
+    let client: WallClient
     let slot: Int
 
     var body: some View {
-        ForEach(WallModel.slots.filter { $0 != slot }, id: \.self) { other in
+        ForEach(WallState.swapEntries(for: slot, in: client.state), id: \.tile) { e in
             Button {
-                animatedSwap(model, slot, other)
+                client.swap(slot, e.tile)
             } label: {
-                Label("Slot \(other)", systemImage: "\(other).circle.fill")
-                if let note = model.note(for: other) { Text(note) }
+                Label(e.title, systemImage: "\(e.tile).circle.fill")
+                if let sub = e.subtitle { Text(sub) }
             }
         }
     }
@@ -28,7 +22,7 @@ struct SwapItems: View {
 /// A tile's slot number, hosting AppKit's own glass circle button: its glass adapts the disc and
 /// digit to the picture beneath, which SwiftUI's Menu label does not.
 struct TileNumber: NSViewRepresentable {
-    let model: WallModel
+    let client: WallClient
     let slot: Int
     /// False while the controls are faded out.
     let active: Bool
@@ -59,31 +53,46 @@ struct TileNumber: NSViewRepresentable {
     func updateNSView(_ b: NSButton, context: Context) {
         // a faded number stays in the tree for its fade; its tooltip mustn't show over video
         b.toolTip = active ? "Swap Slot \(slot)" : nil
-        context.coordinator.model = model
+        context.coordinator.client = client
         context.coordinator.active = active
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+    func makeCoordinator() -> Coordinator { Coordinator(client: client) }
 
     @MainActor
     final class Coordinator: NSObject {
-        var model: WallModel
+        var client: WallClient
         var active = true
-        init(model: WallModel) { self.model = model }
+        init(client: WallClient) { self.client = client }
 
-        /// The menu a tile's number opens: the other three slots, in slot order, each choosing
-        /// the stream to swap into this tile.
+        /// The menu a tile's number opens: the other three slots' streams, in slot order, to swap
+        /// with this tile's, then "More" with the candidates to place in it.
         private func swapMenu(for slot: Int) -> NSMenu {
             let menu = NSMenu()
-            menu.addItem(.sectionHeader(title: "Swap Slot \(slot) With"))
-            for other in WallModel.slots where other != slot {
-                let item = NSMenuItem(title: "Slot \(other)", action: #selector(swap(_:)), keyEquivalent: "")
+            for (i, e) in WallState.swapEntries(for: slot, in: client.state).enumerated() {
+                let item = NSMenuItem(title: e.title, action: #selector(swap(_:)), keyEquivalent: "")
                 item.target = self
-                item.image = NSImage(systemSymbolName: "\(other).circle.fill", accessibilityDescription: nil)
-                item.representedObject = [slot, other]
-                if let note = model.note(for: other) { item.subtitle = note }
+                item.subtitle = e.subtitle
+                if i == 0 { item.image = NSImage(systemSymbolName: "arrow.left.arrow.right", accessibilityDescription: "Swap") }
+                item.representedObject = [slot, e.tile]
                 menu.addItem(item)
             }
+            menu.addItem(.separator())
+            // with no submenu and no action, autoenabling greys it out
+            let more = NSMenuItem(title: "More", action: nil, keyEquivalent: "")
+            if let candidates = client.state?.candidates, !candidates.isEmpty {
+                let sub = NSMenu()
+                for c in candidates {
+                    let item = NSMenuItem(title: c.displayName, action: #selector(place(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.subtitle = c.category
+                    item.representedObject = c.channel
+                    item.tag = slot
+                    sub.addItem(item)
+                }
+                more.submenu = sub
+            }
+            menu.addItem(more)
             return menu
         }
 
@@ -98,7 +107,12 @@ struct TileNumber: NSViewRepresentable {
 
         @objc private func swap(_ sender: NSMenuItem) {
             guard let pair = sender.representedObject as? [Int], pair.count == 2 else { return }
-            animatedSwap(model, pair[0], pair[1])
+            client.swap(pair[0], pair[1])
+        }
+
+        @objc private func place(_ sender: NSMenuItem) {
+            guard let channel = sender.representedObject as? String else { return }
+            client.place(channel, in: sender.tag)
         }
     }
 }

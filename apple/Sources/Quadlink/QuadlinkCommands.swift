@@ -5,6 +5,7 @@ import SwiftUI
 /// the wall has its command here, as the HIG asks.
 struct QuadlinkCommands: Commands {
     @Bindable var model: WallModel
+    let client: WallClient
 
     var body: some Commands {
         CommandGroup(before: .toolbar) {
@@ -17,7 +18,7 @@ struct QuadlinkCommands: Commands {
             }
             Menu("Swap") {
                 ForEach(model.placements.map(\.slot), id: \.self) { slot in
-                    Menu("Slot \(slot)") { SwapItems(model: model, slot: slot) }
+                    Menu("Slot \(slot)") { SwapItems(client: client, slot: slot) }
                 }
             }
             Divider()
