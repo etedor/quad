@@ -15,7 +15,11 @@ python3Packages.buildPythonApplication {
   pname = "quadlink";
   version = "2026.05.0";
 
-  src = ../.;
+  # a copy of server/ alone: the repo's other areas don't change this derivation
+  src = builtins.path {
+    path = ../.;
+    name = "quadlink-src";
+  };
   format = "pyproject";
 
   propagatedBuildInputs =

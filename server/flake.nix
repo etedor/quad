@@ -87,7 +87,7 @@
               ];
             }
             ''
-              cp -r ${self} src
+              cp -r ${builtins.path { path = ./.; name = "quadlink-src"; }} src
               chmod -R u+w src
               cd src
               black --check src/ tests/ bench/
