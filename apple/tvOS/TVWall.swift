@@ -91,13 +91,17 @@ struct TVWall: View {
 
     private var bar: some View {
         HStack(spacing: 24) {
+            // tvOS draws no Picker inside a Menu, so each layout is a button, the chosen one checked
             Menu {
-                Picker("Layouts", selection: Binding(get: { model.index }, set: { model.choose(index: $0) })) {
-                    ForEach(Array(model.layouts.enumerated()), id: \.offset) { i, l in
-                        Text(WallModel.title(l)).tag(i)
+                ForEach(Array(model.layouts.enumerated()), id: \.offset) { i, l in
+                    Button { model.choose(index: i) } label: {
+                        if i == model.index {
+                            Label(WallModel.title(l), systemImage: "checkmark")
+                        } else {
+                            Text(WallModel.title(l))
+                        }
                     }
                 }
-                .pickerStyle(.inline)
             } label: {
                 Label("Layouts", systemImage: "rectangle.split.2x2")
             }
