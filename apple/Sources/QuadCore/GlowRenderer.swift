@@ -269,7 +269,9 @@ public final class GlowRenderer {
     }
     struct Picture { float4 colour [[color(0)]]; float chroma [[color(1)]]; };
     // a picture's weight fades as a Gaussian in the distance from the tile, and out past each side
-    // that faces no strip, over the canvas's blur sigma, so the blur leaves no hard line
+    // that faces no strip, over the canvas's blur sigma, so the blur leaves no hard line. The fade
+    // covers only the side's own span, where a neighbour or the view's edge lies: beside the
+    // column, the strip past a tile's corner stays lit, so neighbours' glows overlap there
     fragment Picture picture(VOut in [[stage_in]], texture2d<float> y [[texture(0)]],
                              texture2d<float> c [[texture(1)]], constant Quad& q [[buffer(0)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
@@ -277,10 +279,13 @@ public final class GlowRenderer {
         float2 out = max(max(q.tile.xy - p, p - q.tile.zw), 0.0);
         float w = exp(-dot(out, out) / (2 * q.opts.x * q.opts.x));
         float f = q.opts.y;
-        if (q.emit.x < 0.5) w *= 1 - smoothstep(0.0, f, p.y - q.tile.w);
-        if (q.emit.y < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.y - p.y);
-        if (q.emit.z < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.x - p.x);
-        if (q.emit.w < 0.5) w *= 1 - smoothstep(0.0, f, p.x - q.tile.z);
+        // how far inside the tile's horizontal and vertical spans a point is, 0 to 1 over f
+        float inX = smoothstep(q.tile.x - f, q.tile.x, p.x) * (1 - smoothstep(q.tile.z, q.tile.z + f, p.x));
+        float inY = smoothstep(q.tile.y - f, q.tile.y, p.y) * (1 - smoothstep(q.tile.w, q.tile.w + f, p.y));
+        if (q.emit.x < 0.5) w *= 1 - smoothstep(0.0, f, p.y - q.tile.w) * inX;
+        if (q.emit.y < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.y - p.y) * inX;
+        if (q.emit.z < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.x - p.x) * inY;
+        if (q.emit.w < 0.5) w *= 1 - smoothstep(0.0, f, p.x - q.tile.z) * inY;
         float3 sum = 0;
         for (int i = 0; i < 4; i++)
             for (int j = 0; j < 4; j++)
@@ -297,13 +302,17 @@ public final class GlowRenderer {
         return o;
     }
     // summed weighted Oklab pictures in, premultiplied sRGB out: alpha sums the weights, so
-    // rgb / a is the weighted mean, its hue kept and its chroma set back to the mean chroma, and
-    // coverage tops out at one where they overlap
+    // rgb / a is the weighted mean, and coverage tops out at one where they overlap. The mean's
+    // chroma goes back toward the pictures' mean chroma as far as their hues agree: similar hues
+    // keep their vividness, while near-opposite ones, whose mean hue is unstable, settle to a
+    // soft neutral instead of a vivid, unrelated hue
     static float4 encode(float4 p, float chroma) {
         if (p.a <= 0) return 0;
         float a = min(p.a, 1.0);
         float3 lab = p.rgb / p.a;
-        float hue = length(lab.yz), want = chroma / p.a;
+        float hue = length(lab.yz), mean = chroma / p.a;
+        float agree = mean > 1e-4 ? saturate(hue / mean) : 1;
+        float want = mix(hue, mean, agree * agree);
         if (hue > 1e-4) lab.yz *= want / hue;
         return float4(toSRGB(saturate(fromOklab(lab))) * a, a);
     }
