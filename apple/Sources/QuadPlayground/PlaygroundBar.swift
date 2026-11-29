@@ -11,12 +11,15 @@ struct PlaygroundBar: View {
 
     var body: some View {
         GlassEffectContainer(spacing: 8) {
-            // one gap between all six controls, and the same gap from the capsule's edges
-            HStack(spacing: 8) {
+            // three groups, Layouts | 1-4 | Speaker: 8 pt inside a group and from the capsule's
+            // edges, twice that between groups
+            HStack(spacing: 16) {
                 LayoutsMenu(model: model)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { slot = $0 }
-                ForEach(WallModel.slots, id: \.self) { tile in
-                    TileMenu(model: model, wall: wall, tile: tile)
+                HStack(spacing: 8) {
+                    ForEach(WallModel.slots, id: \.self) { tile in
+                        TileMenu(model: model, wall: wall, tile: tile)
+                    }
                 }
                 let mute = model.muteItem
                 Button { model.toggleMute() } label: { SpeakerSymbol(symbol: mute.symbol) }
