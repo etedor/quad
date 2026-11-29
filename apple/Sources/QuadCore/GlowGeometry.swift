@@ -41,10 +41,39 @@ public enum GlowGeometry {
         func grown(_ s: Double) -> CGRect {
             frame.insetBy(dx: -frame.width * (s - 1) / 2, dy: -frame.height * (s - 1) / 2)
         }
-        func canvas(_ r: CGRect) -> CGRect {
-            CGRect(x: (r.minX + margin) * pxPerPt, y: (size.height - r.maxY + margin) * pxPerPt,
-                   width: r.width * pxPerPt, height: r.height * pxPerPt)
+        return (onCanvas(grown(washScale), in: size), onCanvas(grown(spillScale), in: size))
+    }
+
+    /// A rect in top-left view points, on the canvas in pixels with y up.
+    public static func onCanvas(_ r: CGRect, in size: CGSize) -> CGRect {
+        CGRect(x: (r.minX + margin) * pxPerPt, y: (size.height - r.maxY + margin) * pxPerPt,
+               width: r.width * pxPerPt, height: r.height * pxPerPt)
+    }
+
+    /// A side of a tile, in top-left view points.
+    public enum Side: CaseIterable, Hashable {
+        case top, bottom, left, right
+    }
+
+    /// For the edge glow: the sides of each tile that face an empty strip, and only the tiles with
+    /// one. A side faces a strip when the band from it out to the view's edge, along the side's
+    /// length, is deeper than a point and holds no other tile; a side against another tile, or
+    /// against the view's edge, gives no light, so no glow passes through or behind a tile.
+    public static func edges(_ placed: [(slot: Int, frame: CGRect)], in size: CGSize) -> [(slot: Int, frame: CGRect, sides: Set<Side>)] {
+        placed.compactMap { p in
+            let f = p.frame
+            let bands: [(Side, CGRect)] = [
+                (.top, CGRect(x: f.minX, y: 0, width: f.width, height: f.minY)),
+                (.bottom, CGRect(x: f.minX, y: f.maxY, width: f.width, height: size.height - f.maxY)),
+                (.left, CGRect(x: 0, y: f.minY, width: f.minX, height: f.height)),
+                (.right, CGRect(x: f.maxX, y: f.minY, width: size.width - f.maxX, height: f.height)),
+            ]
+            let sides = Set(bands.filter { _, band in
+                min(band.width, band.height) > 1
+                    // a tile that only touches the band's border doesn't block it
+                    && !placed.contains { $0.slot != p.slot && $0.frame.insetBy(dx: 0.5, dy: 0.5).intersects(band) }
+            }.map(\.0))
+            return sides.isEmpty ? nil : (p.slot, f, sides)
         }
-        return (canvas(grown(washScale)), canvas(grown(spillScale)))
     }
 }

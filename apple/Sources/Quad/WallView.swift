@@ -104,6 +104,7 @@ struct WallView: View {
         }
         feed.size = model.size
         feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame) }
+        feed.edges = GlowGeometry.edges(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame, $0.sides) }
         feed.view?.relayout()
     }
 

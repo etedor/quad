@@ -3,7 +3,13 @@ import SwiftUI
 
 /// What the glow draws from: the lit tiles and the view's size, kept current by WallView.
 final class GlowFeed {
+    /// Which glow draws: the current wash and spill, or the edge glow on trial in the playground.
+    enum Style { case wash, edges }
+    static var style = Style.wash
+
     var lit: [(tile: TileModel, frame: CGRect)] = []
+    /// The tiles with a side that faces an empty strip, for the edge glow.
+    var edges: [(tile: TileModel, frame: CGRect, sides: Set<GlowGeometry.Side>)] = []
     var size: CGSize = .zero
     // SwiftUI doesn't observe the feed, so a change reaches the glow through its view directly
     weak var view: GlowNSView?
@@ -27,6 +33,10 @@ final class GlowNSView: NSView {
     private lazy var renderer: GlowRenderer? = GlowRenderer(
         washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
         spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)
+    )
+    // the light fades over about 110 pt from a side and is softened over 40 pt
+    private lazy var edgeRenderer: EdgeGlowRenderer? = EdgeGlowRenderer(
+        falloff: Float(110 * GlowGeometry.pxPerPt), blurSigma: Float(40 * GlowGeometry.pxPerPt)
     )
     private var link: CADisplayLink?
 
@@ -63,12 +73,13 @@ final class GlowNSView: NSView {
         CATransaction.setDisableActions(true)
         let m = GlowGeometry.margin
         glowLayer.frame = bounds.insetBy(dx: -m, dy: -m)
-        glowLayer.isHidden = feed.lit.isEmpty
+        glowLayer.isHidden = feed.lit.isEmpty && feed.edges.isEmpty
         CATransaction.commit()
     }
 
     /// Redraws the glow when any lit tile has a new frame.
     @objc private func tick() {
+        if GlowFeed.style == .edges { return tickEdges() }
         guard !feed.lit.isEmpty, let renderer else { return }
         var fresh = false
         for (t, _) in feed.lit {
@@ -85,6 +96,32 @@ final class GlowNSView: NSView {
             return GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill)
         }
         renderer.render(items, size: GlowGeometry.canvas(for: size)) { [weak self] surface in
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self?.glowLayer.contents = surface
+            CATransaction.commit()
+        }
+    }
+
+    private func tickEdges() {
+        guard !feed.edges.isEmpty, let edgeRenderer else {
+            glowLayer.contents = nil
+            return
+        }
+        var fresh = false
+        for (t, _, _) in feed.edges {
+            if let f = t.newFrame() {
+                t.lastFrame = f
+                fresh = true
+            }
+        }
+        guard fresh else { return }
+        let size = feed.size
+        let items = feed.edges.compactMap { t, f, sides -> EdgeGlowRenderer.Item? in
+            guard let frame = t.lastFrame else { return nil }
+            return EdgeGlowRenderer.Item(frame: frame, tile: GlowGeometry.onCanvas(f, in: size), sides: sides)
+        }
+        edgeRenderer.render(items, size: GlowGeometry.canvas(for: size)) { [weak self] surface in
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             self?.glowLayer.contents = surface

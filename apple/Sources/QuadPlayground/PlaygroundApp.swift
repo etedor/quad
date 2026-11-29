@@ -9,6 +9,7 @@ struct PlaygroundApp: App {
     @State private var model = WallModel()
     @State private var client = WallClient(base: ServerURL.fallback)
     @State private var tiles = WallModel.slots.map { TileModel(slot: $0, base: ServerURL.fallback) }
+    @State private var glow = GlowFeed.style
 
     var body: some Scene {
         Window("Quad Playground", id: "wall") {
@@ -17,6 +18,22 @@ struct PlaygroundApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 720)
         .defaultLaunchBehavior(.presented)
+        // the glow on trial: switch between the current wash and the edge glow while watching
+        .commands {
+            CommandMenu("Glow") {
+                Picker("Glow", selection: Binding(get: { glow }, set: { glow = $0; GlowFeed.style = $0 })) {
+                    Text("Current").tag(GlowFeed.Style.wash)
+                    Text("Edges").tag(GlowFeed.Style.edges)
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Button("Switch Glow") {
+                    glow = glow == .wash ? .edges : .wash
+                    GlowFeed.style = glow
+                }
+                .keyboardShortcut("g")
+            }
+        }
     }
 }
 
