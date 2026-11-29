@@ -75,10 +75,14 @@ struct WallView: View {
             Text(client.actionError ?? "")
         }
         .ignoresSafeArea()
+        // the wall fills under the title bar; this sibling keeps the safe area, so its top inset is
+        // the title-bar strip's height, and 0 in full screen
+        .background {
+            Color.clear.onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
+        }
         .background(WindowChrome(
             controlsVisible: controlsVisible,
-            onButtonsFrame: { buttonsFrame = $0 },
-            onTopInset: { topInset = $0 }
+            onButtonsFrame: { buttonsFrame = $0 }
         ))
         // every tile's slot and frame: a new layout can keep the same slots and the same size
         .onChange(of: model.placements.map { [Double($0.slot), $0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }, initial: true) { sync() }
