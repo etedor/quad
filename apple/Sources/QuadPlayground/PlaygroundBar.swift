@@ -17,7 +17,7 @@ struct PlaygroundBar: View {
                 }
                 let mute = model.muteItem
                 Button { model.toggleMute() } label: { SpeakerSymbol(symbol: mute.symbol) }
-                    .barCircle()
+                    .buttonStyle(.borderless)
                     .help(mute.title)
                     .accessibilityLabel(mute.title)
             }
@@ -90,7 +90,8 @@ struct TileMenu: View {
                 Label("Swap", systemImage: "arrow.left.arrow.right")
             }
         } label: {
-            Text("\(tile)")
+            // a menu's tint reaches a symbol label but not text, so the digit takes the colour itself
+            Text("\(tile)").foregroundStyle(Color.quadPurple)
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
@@ -101,8 +102,8 @@ struct TileMenu: View {
 }
 
 extension View {
-    /// The bar's one button look: a purple glass circle with a white symbol. Prominent glass
-    /// fills with the tint; plain glass stays clear and reads dark over dark video.
+    /// The look of the bar's pull-downs: a glass circle with a purple label. On a menu, prominent
+    /// glass tints the label and leaves the glass clear.
     func barCircle() -> some View {
         buttonStyle(.glassProminent)
             .buttonBorderShape(.circle)
