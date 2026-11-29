@@ -35,6 +35,8 @@ targets:
     sources:
       - tvOS
       - Sources/Quad/SwapItems.swift
+      - Sources/Quad/SpeakerSymbol.swift
+      - Sources/Quad/ZoneLayout.swift
     dependencies:
       - target: QuadCore
       - target: Zones
