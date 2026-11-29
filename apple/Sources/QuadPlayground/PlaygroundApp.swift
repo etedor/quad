@@ -1,13 +1,12 @@
 import QuadCore
 import SwiftUI
 
-/// Quad's controls on local state: the same bar and tile labels, with a mock wall in place of the
-/// server, so a design change can be tried without touching the live wall.
+/// Quad's bar and tile labels over a fixed mock wall, so a design change can be tried without
+/// touching the live wall.
 @main
 struct PlaygroundApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = WallModel()
-    @State private var wall = MockWall()
 
     init() {
         UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
@@ -15,7 +14,7 @@ struct PlaygroundApp: App {
 
     var body: some Scene {
         Window("Quad Playground", id: "wall") {
-            PlaygroundWall(model: model, wall: wall)
+            PlaygroundWall(model: model)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 720)
@@ -31,7 +30,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// the control bar. The controls fade as the live app's do.
 struct PlaygroundWall: View {
     @Bindable var model: WallModel
-    let wall: MockWall
 
     private static let idleHide = 3.0
     @State private var controlsVisible = true
@@ -45,9 +43,9 @@ struct PlaygroundWall: View {
         GeometryReader { geo in
             ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
                 ForEach(model.placements.map(\.slot), id: \.self) { tile in
-                    let e = WallState.entry(for: tile, in: wall.state)
+                    let e = WallState.entry(for: tile, in: MockWall.state)
                     Rectangle()
-                        .fill(MockWall.color(for: wall.state?.slots[WallState.apiSlot(tile: tile)].channel).gradient)
+                        .fill(MockWall.color(for: MockWall.state.slots[WallState.apiSlot(tile: tile)].channel).gradient)
                         .overlay(alignment: .topLeading) {
                             TileLabel(entry: e, heard: model.audible == tile)
                                 .padding()
