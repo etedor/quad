@@ -52,11 +52,14 @@ struct TVWall: View {
         .focusable(!controlsVisible)
         .focused($wallFocused)
         .onTapGesture { reveal() }
-        .overlay(alignment: .bottom) {
-            bar
-                .padding(.bottom, 40)
-                .opacity(controlsVisible ? 1 : 0)
-                .disabled(!controlsVisible)
+        .overlay {
+            GeometryReader { g in
+                bar
+                    .position(x: g.size.width / 2, y: barCentre(height: g.size.height))
+                    .opacity(controlsVisible ? 1 : 0)
+                    .disabled(!controlsVisible)
+            }
+            .ignoresSafeArea()
         }
         .onPlayPauseCommand {
             model.toggleMute()
@@ -149,6 +152,15 @@ struct TVWall: View {
         } label: {
             Label("Tile \(n)", systemImage: "\(n).circle.fill")
         }
+    }
+
+    /// The bar's one place in every layout: centred in the empty strip under the tiles of
+    /// "1 large, 3 small", so in that layout it covers no video. Without that layout, it sits
+    /// near the bottom.
+    private func barCentre(height: CGFloat) -> CGFloat {
+        guard let l = model.layouts.first(where: { $0.count == 4 && $0.large == 1 }),
+              let bottom = l.streams.map({ $0.y + $0.h }).max(), bottom < height else { return height - 100 }
+        return (bottom + height) / 2
     }
 
     /// Starts or stops each player for its place on screen, and lets only the heard tile decode
