@@ -6,24 +6,27 @@ struct PlaygroundBar: View {
     @Bindable var model: WallModel
     let wall: MockWall
 
+    // one circle's size, measured from Layouts, so the borderless Speaker takes the same slot
+    @State private var slot: CGSize?
+
     var body: some View {
         GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 18) {
+            // one gap between all six controls, and the same gap from the capsule's edges
+            HStack(spacing: 8) {
                 LayoutsMenu(model: model)
-                HStack(spacing: 6) {
-                    ForEach(WallModel.slots, id: \.self) { tile in
-                        TileMenu(model: model, wall: wall, tile: tile)
-                    }
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { slot = $0 }
+                ForEach(WallModel.slots, id: \.self) { tile in
+                    TileMenu(model: model, wall: wall, tile: tile)
                 }
                 let mute = model.muteItem
                 Button { model.toggleMute() } label: { SpeakerSymbol(symbol: mute.symbol) }
                     .buttonStyle(.borderless)
+                    .frame(width: slot?.width, height: slot?.height)
                     .help(mute.title)
                     .accessibilityLabel(mute.title)
             }
             .font(.system(size: 15))
-            .padding(.horizontal, 14)
-            .frame(height: 40)
+            .padding(8)
             .glassEffect(.regular.interactive(), in: .capsule)
         }
     }
