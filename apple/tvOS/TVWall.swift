@@ -109,6 +109,11 @@ struct TVWall: View {
         // tvOS pauses the players on the Home screen and resumes the app where it was, minutes
         // behind the live edge; stopping them there and starting fresh items on return keeps
         // every tile live
+        // logs a tile whose video stands still without a stall notice, as the Mac does; in the
+        // background the tiles aren't shown, and checkProgress does nothing for them
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+            tiles.forEach { $0.checkProgress() }
+        }
         .onChange(of: phase) { _, p in
             switch p {
             case .background:
