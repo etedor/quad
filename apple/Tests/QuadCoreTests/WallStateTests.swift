@@ -14,7 +14,8 @@ private func fixture() throws -> WallState {
     let s = try fixture()
     #expect(s.v == 3)
     #expect(s.slots.map(\.slot) == [0, 1, 2, 3])
-    #expect(s.slots[0] == .init(slot: 0, channel: "alpha", displayName: "Alpha", category: "Valorant"))
+    #expect(s.slots[0] == .init(slot: 0, channel: "alpha", displayName: "Alpha", category: "Valorant", hold: nil))
+    #expect(s.slots[1].hold == "hard")
     #expect(s.slots[2].channel == nil)
     #expect(s.channels.count == 8)
 }
@@ -57,4 +58,20 @@ private func fixture() throws -> WallState {
     #expect(WallState.entry(for: 2, in: s) == .init(tile: 2, title: "Bravo", subtitle: nil))
     #expect(WallState.entry(for: 3, in: s) == .init(tile: 3, title: "Slot 3", subtitle: nil))
     #expect(WallState.entry(for: 1, in: nil) == .init(tile: 1, title: "Slot 1", subtitle: nil))
+}
+
+@Test func lockItemIsUnlockOnlyOnTheLockedTile() throws {
+    let s = try fixture()
+    #expect(WallState.lockItem(for: 2, in: s) == .init(title: "Unlock", symbol: "lock.open", action: .unpin(tile: 2)))
+    for tile in [1, 3, 4] {
+        #expect(WallState.lockItem(for: tile, in: s) == .init(title: "Lock", symbol: "lock.fill", action: .lock(tile: tile)))
+    }
+    #expect(WallState.lockItem(for: 1, in: nil) == .init(title: "Lock", symbol: "lock.fill", action: nil))
+}
+
+@Test func lockAndUnpinBodiesUseZeroBasedSlots() {
+    #expect(String(decoding: WallState.Action.lock(tile: 2).body, as: UTF8.self)
+        == #"{"action":"lock","slot":1,"soft":false}"#)
+    #expect(String(decoding: WallState.Action.unpin(tile: 4).body, as: UTF8.self)
+        == #"{"action":"unpin","slot":3}"#)
 }

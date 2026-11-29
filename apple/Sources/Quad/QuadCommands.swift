@@ -16,10 +16,7 @@ struct QuadCommands: Commands {
                 ForEach(model.placements.map(\.slot), id: \.self) { slot in
                     let e = WallState.entry(for: slot, in: client.state)
                     Menu {
-                        SwapItems(
-                            slot: slot, state: client.state,
-                            swap: { client.swap(slot, $0) }, place: { client.place($0, in: slot) }
-                        )
+                        SwapItems(slot: slot, state: client.state, send: client.send)
                     } label: {
                         Label(e.title, systemImage: "\(slot).circle.fill")
                         if let sub = e.subtitle { Text(sub) }

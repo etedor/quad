@@ -48,7 +48,7 @@ struct PlaygroundWall: View {
                         .fill(MockWall.color(for: MockWall.state.slots[WallState.apiSlot(tile: tile)].channel).gradient)
                         .overlay(alignment: .topLeading) {
                             // the mock wall is fixed, so swaps and places do nothing here
-                            TileMenu(model: model, tile: tile, state: MockWall.state, swap: { _ in }, place: { _ in })
+                            TileMenu(model: model, tile: tile, state: MockWall.state, send: { _ in })
                                 .padding([.horizontal, .bottom])
                                 .padding(.top, topPadding(tile))
                                 .opacity(controlsVisible ? 1 : 0)

@@ -28,8 +28,7 @@ struct WallView: View {
                         PlayerLayerView(player: tiles[slot - 1].player)
                             .overlay(alignment: .topLeading) {
                                 TileMenu(
-                                    model: model, tile: slot, state: client.state,
-                                    swap: { client.swap(slot, $0) }, place: { client.place($0, in: slot) }
+                                    model: model, tile: slot, state: client.state, send: client.send
                                 )
                                 .padding([.horizontal, .bottom])
                                 .padding(.top, topPadding(slot))
