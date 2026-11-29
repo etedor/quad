@@ -1,0 +1,46 @@
+# The Xcode project for the Apple TV app; `make tv-project` generates Quad.xcodeproj from it.
+# The Mac app builds with SwiftPM (Package.swift), which shares QuadCore and Zones with this.
+name: Quad
+options:
+  deploymentTarget:
+    tvOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: $(QUAD_TEAM)
+targets:
+  Zones:
+    type: framework
+    platform: tvOS
+    sources: [Sources/Zones]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.et42.quad.zones
+        GENERATE_INFOPLIST_FILE: YES
+  QuadCore:
+    type: framework
+    platform: tvOS
+    sources: [Sources/QuadCore]
+    dependencies:
+      - target: Zones
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.et42.quad.core
+        GENERATE_INFOPLIST_FILE: YES
+  QuadTV:
+    type: application
+    platform: tvOS
+    sources:
+      - tvOS
+      - Sources/Quad/SwapItems.swift
+    dependencies:
+      - target: QuadCore
+      - target: Zones
+    settings:
+      base:
+        PRODUCT_NAME: Quad
+        PRODUCT_BUNDLE_IDENTIFIER: net.et42.quad
+        INFOPLIST_FILE: tvOS/Info.plist
+        TARGETED_DEVICE_FAMILY: "3"
