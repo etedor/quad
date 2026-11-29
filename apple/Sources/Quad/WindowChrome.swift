@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// The window itself, for what SwiftUI doesn't reach: its saved frame, a fixed size for the
-/// benchmark, and the close, minimize and zoom buttons, which fade with the controls as
-/// QuickTime's do.
+/// The window itself, for what SwiftUI doesn't reach: a fixed size for the benchmark, and the
+/// close, minimize and zoom buttons, which fade with the controls as QuickTime's do.
 struct WindowChrome: NSViewRepresentable {
     var controlsVisible: Bool
     var onButtonsFrame: ((CGRect) -> Void)?
@@ -34,10 +33,6 @@ final class ChromeView: NSView {
         if let size, size.count == 2 {
             window.setContentSize(NSSize(width: size[0], height: size[1]))
             window.center()
-        } else {
-            // SwiftUI restores a frame only through state restoration, which a normal Quit skips
-            // while "Close windows when quitting an app" is on, so AppKit saves and restores it
-            window.setFrameAutosaveName("Quad")
         }
     }
 
