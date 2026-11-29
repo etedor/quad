@@ -28,6 +28,18 @@ A POST request must have the content type `application/json`.
 
 The base URL is the server's host, for example `https://quadlink.et42.net`.
 
+## Discovery
+
+A client finds servers by DNS service discovery (DNS-SD, RFC 6763) for the service type `_quad._tcp`. The records are unicast DNS-SD in the network's search domain, so a client on any subnet or on the VPN finds them. Apple's Bonjour browse APIs read them with no multicast.
+
+| Record | Value |
+|---|---|
+| SRV | host name and port of the server, for example `quadlink.et42.net` port 443 |
+| TXT `scheme` | `https` or `http` |
+| TXT `path` | the base path, `/` when the API is at the root |
+
+The base URL is `<scheme>://<SRV host>:<SRV port><path>`; clients leave out the default port for the scheme. A client must also let the user type a base URL, for networks without the records.
+
 ### `GET /api/events`
 
 The response is `text/event-stream`. Each event has one `data:` line that holds the full state, the same as `GET /api/state`. The first event comes immediately after the client connects. After that, an event comes only when the state changes, and two events come at least 0.25 s apart.
