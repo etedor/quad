@@ -38,7 +38,7 @@ struct WallView: View {
         }
         .background(.black)
         .overlay(alignment: .bottom) {
-            ControlBar(model: model, source: client)
+            ControlBar(model: model)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("wall")) } action: { barFrame = $0 }
                 .padding(.bottom, 12)
                 .opacity(controlsVisible ? 1 : 0)
