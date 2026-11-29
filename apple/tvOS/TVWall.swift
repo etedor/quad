@@ -60,7 +60,9 @@ struct TVWall: View {
         .onMoveCommand { _ in reveal() }
         .onChange(of: barItem) { _, item in
             if let item { lastBarItem = item }
-            reveal()
+            // only a move within the shown bar is the viewer's; focus that the system settles on
+            // while the bar hides isn't
+            if controlsVisible { reveal() }
         }
         .onAppear {
             client.start()
@@ -91,20 +93,18 @@ struct TVWall: View {
 
     private var bar: some View {
         HStack(spacing: 24) {
-            // tvOS draws no Picker inside a Menu, so each layout is a button, the chosen one checked
+            // a menu item must be a plain Text or Label; a Toggle gives the chosen layout the
+            // menu's own checkmark
             Menu {
                 ForEach(Array(model.layouts.enumerated()), id: \.offset) { i, l in
-                    Button { model.choose(index: i) } label: {
-                        if i == model.index {
-                            Label(WallModel.title(l), systemImage: "checkmark")
-                        } else {
-                            Text(WallModel.title(l))
-                        }
-                    }
+                    Toggle(WallModel.title(l), isOn: Binding(get: { model.index == i }, set: { if $0 { model.choose(index: i) } }))
                 }
             } label: {
                 Label("Layouts", systemImage: "rectangle.split.2x2")
             }
+            // tvOS builds a menu's items once, at its first draw, when there are no layouts yet;
+            // a new identity for each list of layouts rebuilds it
+            .id(model.layouts.map(\.sig))
             .focused($barItem, equals: 0)
             ForEach(WallModel.slots, id: \.self) { n in
                 tileMenu(n).focused($barItem, equals: n)
@@ -155,7 +155,8 @@ struct TVWall: View {
     private func reveal() {
         if !controlsVisible {
             setControls(true)
-            barItem = lastBarItem
+            // the bar becomes focusable in this update, so focus moves to it in the next
+            DispatchQueue.main.async { barItem = lastBarItem }
         }
         hideTask?.cancel()
         hideTask = Task { @MainActor in
@@ -163,7 +164,7 @@ struct TVWall: View {
             // with no bar item focused, a menu or the settings sheet is open
             guard !Task.isCancelled, barItem != nil, !settingsShown else { return }
             setControls(false)
-            wallFocused = true
+            DispatchQueue.main.async { wallFocused = true }
         }
     }
 
