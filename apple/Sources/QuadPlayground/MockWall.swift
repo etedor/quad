@@ -47,8 +47,8 @@ final class MockWall {
         {"channel": "panduh", "display_name": "Panduh", "category": "Destiny 2", "state": "in quad", "slot": 2, "extra": false, "priority": 50},
         {"channel": "bahamutgaming", "display_name": "BahamutGaming", "category": "Heroes of the Storm", "state": "in quad", "slot": 3, "extra": false, "priority": 45},
         {"channel": "shroud", "display_name": "Shroud", "category": "VALORANT", "state": "live", "slot": null, "extra": false, "priority": 80},
-        {"channel": "northernlion", "display_name": "Northernlion", "category": "The Binding of Isaac: Repentance", "state": "live", "slot": null, "extra": false, "priority": 70},
-        {"channel": "lirik", "display_name": "LIRIK", "category": "Elden Ring", "state": "live", "slot": null, "extra": false, "priority": 40},
+        {"channel": "northernlion", "display_name": "Northernlion", "category": "The Binding of Isaac: Repentance+", "state": "live", "slot": null, "extra": false, "priority": 70},
+        {"channel": "lirik", "display_name": "LIRIK", "category": "Teenage Mutant Ninja Turtles: Shredder's Revenge", "state": "live", "slot": null, "extra": false, "priority": 40},
         {"channel": "fextralife", "display_name": "Fextralife", "category": null, "state": "live", "slot": null, "extra": false, "priority": null},
         {"channel": "sodapoppin", "display_name": "Sodapoppin", "category": null, "state": "offline", "slot": null, "extra": false, "priority": 30},
         {"channel": "explorepick", "display_name": "Explore Pick", "category": "Chess", "state": "live", "slot": null, "extra": true, "priority": null}
