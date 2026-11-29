@@ -27,17 +27,43 @@ public final class EdgeGlowRenderer {
     private let edge: MTLRenderPipelineState
     private let compose: MTLRenderPipelineState
     private let cache: CVMetalTextureCache
-    private let blur: MPSImageGaussianBlur
-    private let falloff: Float
+    private var blur: MPSImageGaussianBlur
+
+    /// The edge glow's look, in view points where it's a length. The defaults are the trial's.
+    public struct Tuning: Equatable {
+        /// Opacity right at a side, 0–1.
+        public var strength: Float = 0.75
+        /// Chroma against the sides' own; 1 keeps it.
+        public var chroma: Float = 1.15
+        /// The Gaussian sigma of the fade out from a side.
+        public var falloff: Float = 110
+        /// The Gaussian sigma of the final softening.
+        public var softness: Float = 40
+        /// The stretch of the side a point takes its colour from: this much, plus `spreadSlope`
+        /// times its distance from the side.
+        public var spread: Float = 20
+        public var spreadSlope: Float = 0.6
+        /// Noise against visible steps in dim gradients, in 8-bit steps; 0 is none.
+        public var dither: Float = 0
+        public init() {}
+    }
+
+    public var tuning: Tuning {
+        didSet {
+            if tuning.softness != oldValue.softness {
+                blur = MPSImageGaussianBlur(device: device, sigma: px(tuning.softness))
+            }
+        }
+    }
+
+    private func px(_ pt: Float) -> Float { pt * Float(GlowGeometry.pxPerPt) }
     private var canvas: Canvas?
     private var pool: (size: CGSize, pool: CVPixelBufferPool)?
     // CA may still show the previous surfaces; holding them stops the pool handing them out again
     private var recent: [CVPixelBuffer] = []
     private var busy = false
 
-    /// `falloff` is the Gaussian sigma of the light's fade with distance from a side, and
-    /// `blurSigma` the softening of the result, both in canvas pixels.
-    public init?(falloff: Float, blurSigma: Float) {
+    public init?(tuning: Tuning = Tuning()) {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
               let lib = try? device.makeLibrary(source: Self.shaders, options: nil) else { return nil }
         var c: CVMetalTextureCache?
@@ -68,8 +94,8 @@ public final class EdgeGlowRenderer {
         self.edge = edge
         self.compose = compose
         self.cache = cache
-        self.falloff = falloff
-        blur = MPSImageGaussianBlur(device: device, sigma: blurSigma)
+        self.tuning = tuning
+        blur = MPSImageGaussianBlur(device: device, sigma: tuning.softness * Float(GlowGeometry.pxPerPt))
     }
 
     /// Renders `items` onto a canvas of `size` pixels and hands the result to `done` on the main
@@ -103,7 +129,8 @@ public final class EdgeGlowRenderer {
             enc.setFragmentTexture(y, index: 0)
             enc.setFragmentTexture(cbcr, index: 1)
             for side in item.sides {
-                var e = Self.edge(side, of: item.tile, canvas: size, falloff: falloff)
+                var e = Self.edge(side, of: item.tile, canvas: size, falloff: px(tuning.falloff),
+                                  spread: px(tuning.spread), spreadSlope: tuning.spreadSlope)
                 enc.setVertexBytes(&e, length: MemoryLayout<Edge>.stride, index: 0)
                 enc.setFragmentBytes(&e, length: MemoryLayout<Edge>.stride, index: 0)
                 enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
@@ -121,6 +148,8 @@ public final class EdgeGlowRenderer {
         comp.setRenderPipelineState(compose)
         comp.setFragmentTexture(c.soft, index: 0)
         comp.setFragmentTexture(c.softChroma, index: 1)
+        var look = SIMD4<Float>(tuning.strength, tuning.chroma, tuning.dither, 0)
+        comp.setFragmentBytes(&look, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         comp.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         comp.endEncoding()
         busy = true
@@ -149,9 +178,12 @@ public final class EdgeGlowRenderer {
         var depth: Float
         var reach: Float
         var canvas: SIMD2<Float>
+        var spread: Float
+        var spreadSlope: Float
     }
 
-    private static func edge(_ side: GlowGeometry.Side, of t: CGRect, canvas: CGSize, falloff: Float) -> Edge {
+    private static func edge(_ side: GlowGeometry.Side, of t: CGRect, canvas: CGSize, falloff: Float,
+                             spread: Float, spreadSlope: Float) -> Edge {
         // on a y-up canvas the view's top side is the tile's maxY
         let (o, a, n): (SIMD2<Double>, SIMD2<Double>, SIMD2<Double>) = switch side {
         case .top: (SIMD2(t.minX, t.maxY), SIMD2(1, 0), SIMD2(0, 1))
@@ -168,7 +200,8 @@ public final class EdgeGlowRenderer {
             // the band of the picture along the side: its outer eighth
             depth: Float(across * 0.125),
             reach: falloff * 3.5,
-            canvas: SIMD2(Float(canvas.width), Float(canvas.height))
+            canvas: SIMD2(Float(canvas.width), Float(canvas.height)),
+            spread: spread, spreadSlope: spreadSlope
         )
     }
 
@@ -221,6 +254,7 @@ public final class EdgeGlowRenderer {
     struct Edge {
         float2 origin; float2 along; float2 normal;
         float length; float sigma; float4 tile; float depth; float reach; float2 canvas;
+        float spread; float spreadSlope;
     };
     struct VOut { float4 pos [[position]]; float2 p; };
     vertex VOut side(uint vid [[vertex_id]], constant Edge& e [[buffer(0)]]) {
@@ -271,7 +305,7 @@ public final class EdgeGlowRenderer {
         float2 tileSize = e.tile.zw - e.tile.xy;
         // the stretch of the side a point takes its colour from widens with its distance, as light
         // spreads: carried straight out, the side's detail streaked the strip
-        float spread = 2 + 0.6 * d;
+        float spread = e.spread + e.spreadSlope * d;
         float3 sum = 0;
         for (int i = 0; i < 4; i++) {
             for (int j = -3; j <= 3; j++) {
@@ -294,18 +328,21 @@ public final class EdgeGlowRenderer {
     // weighted Oklab in, premultiplied sRGB out: the weights' sum is the light's strength, and
     // the colour is the weighted mean, so the nearest side leads. The mean's hue is kept and its
     // chroma set back to the sides' mean chroma, which a plain mean loses between distant hues
+    // look: strength, chroma, dither
     fragment float4 compose(VOut in [[stage_in]], texture2d<float> soft [[texture(0)]],
-                            texture2d<float> chroma [[texture(1)]]) {
+                            texture2d<float> chroma [[texture(1)]], constant float4& look [[buffer(0)]]) {
         constexpr sampler s(filter::linear);
         float4 v = soft.sample(s, in.p);
         if (v.a <= 1e-4) return 0;
         float3 lab = v.rgb / v.a;
         float hue = length(lab.yz), want = chroma.sample(s, in.p).r / v.a;
-        // 1.15: a little more vivid than the picture's edge, which the fade and blur dull
-        if (hue > 1e-4) lab.yz *= 1.15 * want / hue;
+        if (hue > 1e-4) lab.yz *= look.y * want / hue;
         float3 colour = toSRGB(saturate(fromOklab(lab)));
-        float a = 0.75 * min(v.a, 1.0);
-        return float4(colour * a, a);
+        float a = look.x * min(v.a, 1.0);
+        // interleaved gradient noise, in 8-bit steps: it breaks up the steps a display shows in a
+        // slow, dim gradient
+        float n = fract(52.9829189 * fract(dot(in.pos.xy, float2(0.06711056, 0.00583715)))) - 0.5;
+        return float4(saturate(colour * a + n * look.z / 255), a);
     }
     """
 }

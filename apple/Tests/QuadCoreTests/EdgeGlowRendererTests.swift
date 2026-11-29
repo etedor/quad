@@ -29,7 +29,7 @@ private func pixel(_ s: IOSurface, _ x: Int, _ y: Int) -> [Double] {
 }
 
 @MainActor @Test func edgeGlowLightsTheStripWithTheSideColourAndFades() async throws {
-    let r = try #require(EdgeGlowRenderer(falloff: 11, blurSigma: 4))
+    let r = try #require(EdgeGlowRenderer())
     // a red tile in the lower half of a 100×100 canvas, lit from its top side
     let tile = CGRect(x: 20, y: 10, width: 60, height: 34)
     let red = picture(y: 63, cb: 102, cr: 240)
@@ -50,7 +50,7 @@ private func pixel(_ s: IOSurface, _ x: Int, _ y: Int) -> [Double] {
 }
 
 @MainActor @Test func twoVividSidesMeetAsAHueNotGrey() async throws {
-    let r = try #require(EdgeGlowRenderer(falloff: 11, blurSigma: 4))
+    let r = try #require(EdgeGlowRenderer())
     // a red tile and a blue tile side by side, both lit from the top
     let red = picture(y: 63, cb: 102, cr: 240), blue = picture(y: 32, cb: 240, cr: 118)
     let size = CGSize(width: 100, height: 100)
@@ -70,7 +70,7 @@ private func pixel(_ s: IOSurface, _ x: Int, _ y: Int) -> [Double] {
 }
 
 @MainActor @Test func complementarySidesMeetWithoutGrey() async throws {
-    let r = try #require(EdgeGlowRenderer(falloff: 11, blurSigma: 4))
+    let r = try #require(EdgeGlowRenderer())
     // yellow beside blue: a mean in linear RGB or plain Oklab gives grey between them
     let yellow = picture(y: 219, cb: 16, cr: 138), blue = picture(y: 32, cb: 240, cr: 118)
     let surface: IOSurface = await withCheckedContinuation { done in

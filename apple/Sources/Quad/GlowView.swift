@@ -6,6 +6,8 @@ final class GlowFeed {
     /// Which glow draws: the current wash and spill, or the edge glow on trial in the playground.
     enum Style { case wash, edges }
     static var style = Style.wash
+    /// The edge glow's look, which the playground's tuning panel changes live.
+    static var tuning = EdgeGlowRenderer.Tuning()
 
     var lit: [(tile: TileModel, frame: CGRect)] = []
     /// The tiles with a side that faces an empty strip, for the edge glow.
@@ -34,10 +36,7 @@ final class GlowNSView: NSView {
         washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
         spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)
     )
-    // the light fades over about 110 pt from a side and is softened over 40 pt
-    private lazy var edgeRenderer: EdgeGlowRenderer? = EdgeGlowRenderer(
-        falloff: Float(110 * GlowGeometry.pxPerPt), blurSigma: Float(40 * GlowGeometry.pxPerPt)
-    )
+    private lazy var edgeRenderer: EdgeGlowRenderer? = EdgeGlowRenderer(tuning: GlowFeed.tuning)
     private var link: CADisplayLink?
 
     init(feed: GlowFeed) {
@@ -116,6 +115,7 @@ final class GlowNSView: NSView {
             }
         }
         guard fresh else { return }
+        if edgeRenderer.tuning != GlowFeed.tuning { edgeRenderer.tuning = GlowFeed.tuning }
         let size = feed.size
         let items = feed.edges.compactMap { t, f, sides -> EdgeGlowRenderer.Item? in
             guard let frame = t.lastFrame else { return nil }
