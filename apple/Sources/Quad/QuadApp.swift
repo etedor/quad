@@ -11,9 +11,6 @@ struct QuadApp: App {
     @State private var browser = ServerBrowser()
 
     init() {
-        // AppKit's saved state survives a killed app and can hold "no windows", which then opens
-        // nothing at launch; the wall has no state worth restoring
-        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
         let address = ServerAddress()
         _address = State(initialValue: address)
         _client = State(initialValue: WallClient(base: address.base))
@@ -31,7 +28,9 @@ struct QuadApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 720)
-        .restorationBehavior(.disabled)
+        // SwiftUI restores the window's frame; saved state from a killed app can say no window was
+        // open, and the wall must open at every launch regardless
+        .defaultLaunchBehavior(.presented)
         .commands { QuadCommands(model: model, client: client) }
 
         Settings {

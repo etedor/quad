@@ -22,9 +22,6 @@ struct TVWall: View {
     /// The control with focus: 0 Layouts, 1-4 the tile labels, 5 Speaker, 6 Server.
     @FocusState private var barItem: Int?
     @State private var lastBarItem = 1
-    @State private var lastLabel = 1
-    // while the bar is hidden the wall itself holds focus, so a click or swipe reaches it
-    @FocusState private var wallFocused: Bool
 
     var body: some View {
         GeometryReader { geo in
@@ -34,7 +31,6 @@ struct TVWall: View {
                 // wall itself it kept the labels from ever getting focus
                 Color.clear
                     .focusable(!controlsVisible)
-                    .focused($wallFocused)
                     .onTapGesture { reveal() }
                 // the glow lies under all tiles, so no tile's light falls on another tile
                 TVGlowView(feed: feed)
@@ -46,14 +42,17 @@ struct TVWall: View {
                                     .focused($barItem, equals: n)
                                     .accessibilityIdentifier("label-\(n)")
                                     .padding(24)
+                                    // the label's focus section spans its tile's width, so a swipe
+                                    // up from the bar enters the tile above even when its label
+                                    // isn't straight above the focused button
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .focusSection()
                                     .opacity(controlsVisible ? 1 : 0)
                                     .disabled(!controlsVisible)
                             }
                             .layoutValue(key: SlotKey.self, value: n)
                     }
                 }
-                // a swipe up from the bar enters the labels even when none sits straight above it
-                .focusSection()
                 // the bar shares the tiles' container, so the focus engine weighs labels and bar
                 // together; as an overlay of the wall it found no route between them
                 bar
@@ -79,23 +78,14 @@ struct TVWall: View {
             model.toggleMute()
             reveal()
         }
-        .onMoveCommand { d in
-            reveal()
-            // the labels' focus section spans the whole screen, bar included, so it can't pull
-            // focus up from the bar when no label sits straight above the focused button; if
-            // the engine leaves focus on the bar, it goes to the last label
-            if d == .up, let from = barItem, !(1...4).contains(from) {
-                DispatchQueue.main.async {
-                    if barItem == from { barItem = lastLabel }
-                }
-            }
-        }
+        .onMoveCommand { _ in reveal() }
+        // when the controls show, focus goes back to the control that had it last
+        .defaultFocus($barItem, lastBarItem)
         // Menu steps back: from a label to the bar, from the bar to hiding the controls; with
         // the controls hidden, nil leaves it to the system, which goes to the Home screen
         .onExitCommand(perform: controlsVisible ? stepBack : nil)
         .onChange(of: barItem) { _, item in
             if let item { lastBarItem = item }
-            if let item, (1...4).contains(item) { lastLabel = item }
             // only a move within the shown bar is the viewer's; focus that the system settles on
             // while the bar hides isn't
             if controlsVisible { reveal() }
@@ -218,24 +208,18 @@ struct TVWall: View {
         } else {
             hideTask?.cancel()
             setControls(false)
-            DispatchQueue.main.async { wallFocused = true }
         }
     }
 
     /// Shows the bar and labels, gives the bar focus, and restarts the countdown to hiding them.
     private func reveal() {
-        if !controlsVisible {
-            setControls(true)
-            // the bar becomes focusable in this update, so focus moves to it in the next
-            DispatchQueue.main.async { barItem = lastBarItem }
-        }
+        setControls(true)
         hideTask?.cancel()
         hideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(Self.idleHide))
             // with no bar item focused, a menu or the settings sheet is open
             guard !Task.isCancelled, barItem != nil, !settingsShown else { return }
             setControls(false)
-            DispatchQueue.main.async { wallFocused = true }
         }
     }
 

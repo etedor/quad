@@ -5,18 +5,13 @@ import SwiftUI
 struct ControlBar: View {
     @Bindable var model: WallModel
 
-    // one menu button's size, measured from Layouts, so Speaker takes the same slot
-    @State private var slot: CGSize?
-
     var body: some View {
         // Layouts | Speaker: 8 pt from the capsule's edges, twice that between them
         HStack(spacing: 16) {
             LayoutsMenu(model: model)
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { slot = $0 }
             let mute = model.muteItem
             Button { model.toggleMute() } label: { SpeakerSymbol(symbol: mute.symbol) }
                 .buttonStyle(.borderless)
-                .frame(width: slot?.width, height: slot?.height)
                 .help(mute.title)
                 .accessibilityLabel(mute.title)
         }
@@ -31,11 +26,13 @@ struct ControlBar: View {
 /// Layouts and View > Layouts both hold it.
 struct LayoutPicker: View {
     @Bindable var model: WallModel
+    // the thumbnails render once, so they take the purple for this scheme
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Picker("Layouts", selection: Binding(get: { model.index }, set: { model.choose(index: $0) })) {
             ForEach(Array(model.layouts.enumerated()), id: \.offset) { i, l in
-                Label { Text(WallModel.title(l)) } icon: { Image(nsImage: LayoutThumbnail.image(l)) }
+                Label { Text(WallModel.title(l)) } icon: { LayoutThumbnail.image(l, scheme: scheme) }
                     .tag(i)
             }
         }

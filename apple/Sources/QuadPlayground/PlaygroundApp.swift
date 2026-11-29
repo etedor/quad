@@ -10,17 +10,13 @@ struct PlaygroundApp: App {
     @State private var client = WallClient(base: ServerURL.fallback)
     @State private var tiles = WallModel.slots.map { TileModel(slot: $0, base: ServerURL.fallback) }
 
-    init() {
-        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
-    }
-
     var body: some Scene {
         Window("Quad Playground", id: "wall") {
             WallView(model: model, client: client, tiles: tiles)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 720)
-        .restorationBehavior(.disabled)
+        .defaultLaunchBehavior(.presented)
     }
 }
 
