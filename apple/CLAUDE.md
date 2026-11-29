@@ -16,6 +16,7 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 make app                                   # build/Quad.app
 swift test --filter QuadCoreTests      # unit tests
 make sweep                                 # layout engine invariants
+make playground                            # build/QuadPlayground.app: the bar and labels on mock state
 make bench                                 # memory/CPU benchmark; launches the app
 ```
 
