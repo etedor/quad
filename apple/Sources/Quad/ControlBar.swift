@@ -45,7 +45,7 @@ struct ControlBar: View {
         case nil:
             HStack(spacing: 18) {
                 let mute = model.muteItem
-                Button { model.toggleMute() } label: { Image(systemName: mute.symbol) }
+                Button { model.toggleMute() } label: { SpeakerSymbol(symbol: mute.symbol) }
                     .help(mute.title)
                     .accessibilityLabel(mute.title)
                 Button { show(.layouts) } label: { Image(systemName: "rectangle.split.2x2") }

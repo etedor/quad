@@ -41,7 +41,7 @@ struct PlaygroundBar: View {
         case nil:
             HStack(spacing: 18) {
                 let mute = model.muteItem
-                Button { model.toggleMute() } label: { Image(systemName: mute.symbol) }
+                Button { model.toggleMute() } label: { SpeakerSymbol(symbol: mute.symbol) }
                     .buttonStyle(.borderless)
                     .help(mute.title)
                     .accessibilityLabel(mute.title)
