@@ -13,13 +13,36 @@ public final class GlowRenderer {
         // where the picture lands on each canvas, in canvas pixels, y up
         public let wash: CGRect
         public let spill: CGRect
+        /// The tile itself on the canvas, for the occlusion and proximity fixes.
+        public let tile: CGRect
+        /// The tile's sides that face a strip (GlowGeometry.edges), for the occlusion fix.
+        public let sides: Set<GlowGeometry.Side>
 
-        public init(frame: CVPixelBuffer, wash: CGRect, spill: CGRect) {
+        public init(frame: CVPixelBuffer, wash: CGRect, spill: CGRect, tile: CGRect = .zero,
+                    sides: Set<GlowGeometry.Side> = Set(GlowGeometry.Side.allCases)) {
             self.frame = frame
             self.wash = wash
             self.spill = spill
+            self.tile = tile
+            self.sides = sides
         }
     }
+
+    /// Fixes on trial, each off by default, which leaves the glow as it was.
+    public struct Fixes: Equatable {
+        /// A tile lights only past its sides that face a strip: past a side against another tile
+        /// or the view's edge its light fades out, so none shows behind or through a neighbour.
+        public var occlusion = false
+        /// A tile's light fades with distance from the tile, so near a small tile its own glow
+        /// outweighs a large tile's far-reaching wash.
+        public var proximity = false
+        /// Overlapping pictures mix in Oklab with their mean chroma kept, so two vivid hues meet
+        /// as a hue between them; the linear mean turns them pale.
+        public var perceptual = false
+        public init() {}
+    }
+
+    public var fixes = Fixes()
 
     private let device: MTLDevice
     private let queue: MTLCommandQueue
@@ -28,6 +51,8 @@ public final class GlowRenderer {
     private let cache: CVMetalTextureCache
     private let washBlur: MPSImageGaussianBlur
     private let spillBlur: MPSImageGaussianBlur
+    private let washSigma: Float
+    private let spillSigma: Float
     private var canvases: Canvases?
     private var pool: (size: CGSize, pool: CVPixelBufferPool)?
     // CA may still show the previous surfaces; holding them stops the pool handing them out again
@@ -37,6 +62,8 @@ public final class GlowRenderer {
     private struct Canvases {
         let size: CGSize
         let wash, spill, washOut, spillOut: MTLTexture
+        // each picture's weighted chroma, for the perceptual mix
+        let washChroma, spillChroma, washChromaOut, spillChromaOut: MTLTexture
     }
 
     /// Blur radii are Gaussian sigmas in canvas pixels.
@@ -45,23 +72,25 @@ public final class GlowRenderer {
               let lib = try? device.makeLibrary(source: Self.shaders, options: nil) else { return nil }
         var c: CVMetalTextureCache?
         CVMetalTextureCacheCreate(nil, nil, device, nil, &c)
-        func pipe(_ v: String, _ f: String, _ format: MTLPixelFormat, adding: Bool = false) -> MTLRenderPipelineState? {
+        func pipe(_ v: String, _ f: String, _ formats: [MTLPixelFormat], adding: Bool = false) -> MTLRenderPipelineState? {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = lib.makeFunction(name: v)
             d.fragmentFunction = lib.makeFunction(name: f)
-            d.colorAttachments[0].pixelFormat = format
-            if adding, let a = d.colorAttachments[0] {
-                a.isBlendingEnabled = true
-                a.sourceRGBBlendFactor = .one
-                a.sourceAlphaBlendFactor = .one
-                a.destinationRGBBlendFactor = .one
-                a.destinationAlphaBlendFactor = .one
+            for (i, format) in formats.enumerated() {
+                d.colorAttachments[i].pixelFormat = format
+                if adding, let a = d.colorAttachments[i] {
+                    a.isBlendingEnabled = true
+                    a.sourceRGBBlendFactor = .one
+                    a.sourceAlphaBlendFactor = .one
+                    a.destinationRGBBlendFactor = .one
+                    a.destinationAlphaBlendFactor = .one
+                }
             }
             return try? device.makeRenderPipelineState(descriptor: d)
         }
         // pictures add up, so where two tiles' pictures overlap the glow takes the mean of both
-        guard let cache = c, let picture = pipe("placed", "picture", .rgba16Float, adding: true),
-              let compose = pipe("full", "compose", .bgra8Unorm) else { return nil }
+        guard let cache = c, let picture = pipe("placed", "picture", [.rgba16Float, .r16Float], adding: true),
+              let compose = pipe("full", "compose", [.bgra8Unorm]) else { return nil }
         self.device = device
         self.queue = queue
         self.picture = picture
@@ -69,6 +98,8 @@ public final class GlowRenderer {
         self.cache = cache
         washBlur = MPSImageGaussianBlur(device: device, sigma: washSigma)
         spillBlur = MPSImageGaussianBlur(device: device, sigma: spillSigma)
+        self.washSigma = washSigma
+        self.spillSigma = spillSigma
     }
 
     /// Renders `items` onto a canvas of `size` pixels and hands the result to `done` on the main
@@ -92,19 +123,29 @@ public final class GlowRenderer {
                   let y = plane(item.frame, 0, .r8Unorm), let cbcr = plane(item.frame, 1, .rg8Unorm) else { return nil }
             return (y, cbcr, item)
         }
-        for (target, rect) in [(c.wash, \Item.wash), (c.spill, \Item.spill)] {
+        let f = fixes
+        for (target, chroma, rect, sigma) in [(c.wash, c.washChroma, \Item.wash, washSigma),
+                                             (c.spill, c.spillChroma, \Item.spill, spillSigma)] {
             let pass = MTLRenderPassDescriptor()
-            pass.colorAttachments[0].texture = target
-            pass.colorAttachments[0].loadAction = .clear
-            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-            pass.colorAttachments[0].storeAction = .store
+            for (i, t) in [target, chroma].enumerated() {
+                pass.colorAttachments[i].texture = t
+                pass.colorAttachments[i].loadAction = .clear
+                pass.colorAttachments[i].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+                pass.colorAttachments[i].storeAction = .store
+            }
             guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
             enc.setRenderPipelineState(picture)
             for (y, cbcr, item) in planes {
-                let r = item[keyPath: rect]
+                let r = item[keyPath: rect], t = item.tile
+                func emits(_ side: GlowGeometry.Side) -> Float { item.sides.contains(side) ? 1 : 0 }
                 var q = Quad(
-                    rect: SIMD4(Float(r.minX / size.width * 2 - 1), Float(r.minY / size.height * 2 - 1),
-                                Float(r.maxX / size.width * 2 - 1), Float(r.maxY / size.height * 2 - 1)),
+                    box: SIMD4(Float(r.minX), Float(r.minY), Float(r.maxX), Float(r.maxY)),
+                    tile: SIMD4(Float(t.minX), Float(t.minY), Float(t.maxX), Float(t.maxY)),
+                    // a y-up canvas puts the view's top side at the tile's maxY
+                    emit: SIMD4(emits(.top), emits(.bottom), emits(.left), emits(.right)),
+                    // the falloff and the occlusion's feather follow the canvas's blur
+                    opts: SIMD4(sigma, sigma, f.occlusion ? 1 : 0, f.proximity ? 1 : 0),
+                    more: SIMD4(f.perceptual ? 1 : 0, Float(size.width), Float(size.height), 0),
                     step: SIMD2(Float(1 / (4 * max(r.width, 1))), Float(1 / (4 * max(r.height, 1))))
                 )
                 enc.setVertexBytes(&q, length: MemoryLayout<Quad>.stride, index: 0)
@@ -117,6 +158,10 @@ public final class GlowRenderer {
         }
         washBlur.encode(commandBuffer: cmd, sourceTexture: c.wash, destinationTexture: c.washOut)
         spillBlur.encode(commandBuffer: cmd, sourceTexture: c.spill, destinationTexture: c.spillOut)
+        if f.perceptual {
+            washBlur.encode(commandBuffer: cmd, sourceTexture: c.washChroma, destinationTexture: c.washChromaOut)
+            spillBlur.encode(commandBuffer: cmd, sourceTexture: c.spillChroma, destinationTexture: c.spillChromaOut)
+        }
         guard let outTex = plane(out, 0, .bgra8Unorm) else { return }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = outTex
@@ -126,6 +171,10 @@ public final class GlowRenderer {
         enc.setRenderPipelineState(compose)
         enc.setFragmentTexture(c.washOut, index: 0)
         enc.setFragmentTexture(c.spillOut, index: 1)
+        enc.setFragmentTexture(c.washChromaOut, index: 2)
+        enc.setFragmentTexture(c.spillChromaOut, index: 3)
+        var perceptual: Float = f.perceptual ? 1 : 0
+        enc.setFragmentBytes(&perceptual, length: MemoryLayout<Float>.stride, index: 0)
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         enc.endEncoding()
         busy = true
@@ -150,9 +199,17 @@ public final class GlowRenderer {
         )
         d.usage = [.renderTarget, .shaderRead, .shaderWrite]
         d.storageMode = .private
+        let one = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .r16Float, width: Int(size.width), height: Int(size.height), mipmapped: false
+        )
+        one.usage = d.usage
+        one.storageMode = .private
         guard let a = device.makeTexture(descriptor: d), let b = device.makeTexture(descriptor: d),
-              let e = device.makeTexture(descriptor: d), let f = device.makeTexture(descriptor: d) else { return nil }
-        canvases = Canvases(size: size, wash: a, spill: b, washOut: e, spillOut: f)
+              let e = device.makeTexture(descriptor: d), let f = device.makeTexture(descriptor: d),
+              let g = device.makeTexture(descriptor: one), let h = device.makeTexture(descriptor: one),
+              let i = device.makeTexture(descriptor: one), let j = device.makeTexture(descriptor: one) else { return nil }
+        canvases = Canvases(size: size, wash: a, spill: b, washOut: e, spillOut: f,
+                            washChroma: g, spillChroma: h, washChromaOut: i, spillChromaOut: j)
         return canvases
     }
 
@@ -174,8 +231,14 @@ public final class GlowRenderer {
         return buf
     }
 
+    /// One picture on a canvas, in canvas pixels, y up. opts: falloff sigma, occlusion feather,
+    /// occlusion on, proximity on; more: perceptual on, canvas width and height.
     private struct Quad {
-        var rect: SIMD4<Float>
+        var box: SIMD4<Float>
+        var tile: SIMD4<Float>
+        var emit: SIMD4<Float>
+        var opts: SIMD4<Float>
+        var more: SIMD4<Float>
         var step: SIMD2<Float>
     }
 
@@ -185,14 +248,16 @@ public final class GlowRenderer {
     private static let shaders = """
     #include <metal_stdlib>
     using namespace metal;
-    struct VOut { float4 pos [[position]]; float2 uv; };
-    struct Quad { float4 rect; float2 step; };
+    struct Quad { float4 box; float4 tile; float4 emit; float4 opts; float4 more; float2 step; };
+    struct VOut { float4 pos [[position]]; float2 uv; float2 p; };
     // "quad" is reserved in Metal
     vertex VOut placed(uint vid [[vertex_id]], constant Quad& q [[buffer(0)]]) {
         float2 c = float2(vid & 1, vid >> 1);
+        float2 p = mix(q.box.xy, q.box.zw, c);
         VOut o;
-        o.pos = float4(mix(q.rect.x, q.rect.z, c.x), mix(q.rect.y, q.rect.w, c.y), 0, 1);
+        o.pos = float4(p / q.more.yz * 2 - 1, 0, 1);
         o.uv = float2(c.x, 1 - c.y);
+        o.p = p;
         return o;
     }
     static float3 toLinear(float3 c) { return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045); }
@@ -202,34 +267,87 @@ public final class GlowRenderer {
         float2 C = (c.sample(s, uv).rg - 128.0 / 255) * (255.0 / 224);
         return float3(Y + 1.5748 * C.y, Y - 0.1873 * C.x - 0.4681 * C.y, Y + 1.8556 * C.x);
     }
-    fragment float4 picture(VOut in [[stage_in]], texture2d<float> y [[texture(0)]],
-                            texture2d<float> c [[texture(1)]], constant Quad& q [[buffer(0)]]) {
+    // Oklab, Björn Ottosson's matrices
+    static float cubeRoot(float x) { return sign(x) * pow(abs(x), 1.0 / 3); }
+    static float3 toOklab(float3 c) {
+        float l = cubeRoot(0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b);
+        float m = cubeRoot(0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b);
+        float s = cubeRoot(0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b);
+        return float3(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+                      1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+                      0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s);
+    }
+    static float3 fromOklab(float3 c) {
+        float l = c.x + 0.3963377774 * c.y + 0.2158037573 * c.z;
+        float m = c.x - 0.1055613458 * c.y - 0.0638541728 * c.z;
+        float s = c.x - 0.0894841775 * c.y - 1.2914855480 * c.z;
+        l = l * l * l; m = m * m * m; s = s * s * s;
+        return float3(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+                      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+                      -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s);
+    }
+    struct Picture { float4 colour [[color(0)]]; float chroma [[color(1)]]; };
+    // a picture's weight is 1, as it always was, unless a fix shapes it: proximity fades it as a
+    // Gaussian in the distance from the tile; occlusion fades it out past each side that faces
+    // no strip, over the canvas's blur sigma, so the blur leaves no hard line
+    fragment Picture picture(VOut in [[stage_in]], texture2d<float> y [[texture(0)]],
+                             texture2d<float> c [[texture(1)]], constant Quad& q [[buffer(0)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
+        float w = 1;
+        float2 p = in.p;
+        if (q.opts.w > 0.5) {
+            float2 out = max(max(q.tile.xy - p, p - q.tile.zw), 0.0);
+            float d2 = dot(out, out);
+            w *= exp(-d2 / (2 * q.opts.x * q.opts.x));
+        }
+        if (q.opts.z > 0.5) {
+            float f = q.opts.y;
+            if (q.emit.x < 0.5) w *= 1 - smoothstep(0.0, f, p.y - q.tile.w);
+            if (q.emit.y < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.y - p.y);
+            if (q.emit.z < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.x - p.x);
+            if (q.emit.w < 0.5) w *= 1 - smoothstep(0.0, f, p.x - q.tile.z);
+        }
         float3 sum = 0;
         for (int i = 0; i < 4; i++)
             for (int j = 0; j < 4; j++)
                 sum += toLinear(saturate(rgb(y, c, s, in.uv + (float2(i, j) - 1.5) * q.step)));
-        return float4(sum / 16, 1);
+        float3 lin = sum / 16;
+        if (q.more.x > 0.5) {
+            float3 lab = toOklab(lin);
+            return { float4(lab * w, w), length(lab.yz) * w };
+        }
+        return { float4(lin * w, w), 0 };
     }
     vertex VOut full(uint vid [[vertex_id]]) {
         float2 c = float2(vid & 1, vid >> 1);
         VOut o;
         o.pos = float4(c * 2 - 1, 0, 1);
         o.uv = float2(c.x, 1 - c.y);
+        o.p = 0;
         return o;
     }
-    // summed linear pictures in, premultiplied sRGB out: alpha counts the pictures at a point, so
-    // rgb / a is their mean, and coverage tops out at one where they overlap
-    static float4 encode(float4 p) {
+    // summed weighted pictures in, premultiplied sRGB out: alpha sums the weights, so rgb / a is
+    // the weighted mean, and coverage tops out at one where they overlap. In the perceptual mix
+    // the mean is Oklab, its hue kept and its chroma set back to the mean chroma
+    static float4 encode(float4 p, float chroma, bool perceptual) {
         if (p.a <= 0) return 0;
         float a = min(p.a, 1.0);
-        return float4(toSRGB(saturate(p.rgb / p.a)) * a, a);
+        float3 lin = p.rgb / p.a;
+        if (perceptual) {
+            float3 lab = lin;
+            float hue = length(lab.yz), want = chroma / p.a;
+            if (hue > 1e-4) lab.yz *= want / hue;
+            lin = fromOklab(lab);
+        }
+        return float4(toSRGB(saturate(lin)) * a, a);
     }
     fragment float4 compose(VOut in [[stage_in]], texture2d<float> wash [[texture(0)]],
-                            texture2d<float> spill [[texture(1)]]) {
+                            texture2d<float> spill [[texture(1)]], texture2d<float> washChroma [[texture(2)]],
+                            texture2d<float> spillChroma [[texture(3)]], constant float& perceptual [[buffer(0)]]) {
         constexpr sampler s(filter::linear);
-        float4 w = encode(wash.sample(s, in.uv)) * 0.32;
-        float4 p = encode(spill.sample(s, in.uv)) * 0.64;
+        bool pm = perceptual > 0.5;
+        float4 w = encode(wash.sample(s, in.uv), washChroma.sample(s, in.uv).r, pm) * 0.32;
+        float4 p = encode(spill.sample(s, in.uv), spillChroma.sample(s, in.uv).r, pm) * 0.64;
         return p + w * (1 - p.a);
     }
     """
