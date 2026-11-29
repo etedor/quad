@@ -38,18 +38,21 @@ struct PlaygroundWall: View {
     @State private var barFrame = CGRect.zero
     @State private var buttonsFrame = CGRect.zero
     @State private var menuOpen = false
+    @State private var topInset: CGFloat = 0
 
     var body: some View {
         GeometryReader { geo in
             ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
                 ForEach(model.placements.map(\.slot), id: \.self) { tile in
-                    let e = WallState.entry(for: tile, in: MockWall.state)
                     Rectangle()
                         .fill(MockWall.color(for: MockWall.state.slots[WallState.apiSlot(tile: tile)].channel).gradient)
                         .overlay(alignment: .topLeading) {
-                            TileLabel(entry: e, heard: model.audible == tile)
-                                .padding()
+                            // the mock wall is fixed, so swaps and places do nothing here
+                            TileMenu(model: model, tile: tile, state: MockWall.state, swap: { _ in }, place: { _ in })
+                                .padding([.horizontal, .bottom])
+                                .padding(.top, topPadding(tile))
                                 .opacity(controlsVisible ? 1 : 0)
+                                .allowsHitTesting(controlsVisible)
                         }
                         .layoutValue(key: SlotKey.self, value: tile)
                 }
@@ -79,8 +82,14 @@ struct PlaygroundWall: View {
         .background(WindowChrome(
             controlsVisible: controlsVisible,
             onPointer: { pointerMoved(to: $0) },
-            onButtonsFrame: { buttonsFrame = $0 }
+            onButtonsFrame: { buttonsFrame = $0 },
+            onTopInset: { topInset = $0 }
         ))
+    }
+
+    private func topPadding(_ tile: Int) -> CGFloat? {
+        guard topInset > 0, (model.placements.first { $0.slot == tile }?.frame.minY ?? 1) < 0.5 else { return nil }
+        return topInset + 6
     }
 
     private func pointerMoved(to p: CGPoint?) {

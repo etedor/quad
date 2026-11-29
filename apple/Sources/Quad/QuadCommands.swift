@@ -20,7 +20,10 @@ struct QuadCommands: Commands {
                 ForEach(model.placements.map(\.slot), id: \.self) { slot in
                     let e = WallState.entry(for: slot, in: client.state)
                     Menu {
-                        SwapItems(client: client, slot: slot)
+                        SwapItems(
+                            slot: slot, state: client.state,
+                            swap: { client.swap(slot, $0) }, place: { client.place($0, in: slot) }
+                        )
                     } label: {
                         Label(e.title, systemImage: "\(slot).circle.fill")
                         if let sub = e.subtitle { Text(sub) }
@@ -37,34 +40,5 @@ struct QuadCommands: Commands {
             }
             Divider()
         }
-    }
-}
-
-/// The other three slots, in slot order, each swapping its stream with `slot`'s on the server,
-/// then More with the candidates to place in `slot`.
-struct SwapItems: View {
-    let client: WallClient
-    let slot: Int
-
-    var body: some View {
-        let candidates = client.state?.candidates ?? []
-        ForEach(WallState.swapEntries(for: slot, in: client.state), id: \.tile) { e in
-            Button {
-                client.swap(slot, e.tile)
-            } label: {
-                Label(e.title, systemImage: "\(e.tile).circle.fill")
-                if let sub = e.subtitle { Text(sub) }
-            }
-        }
-        Divider()
-        Menu("More") {
-            ForEach(candidates, id: \.channel) { c in
-                Button { client.place(c.channel, in: slot) } label: {
-                    Text(c.displayName)
-                    if let sub = c.category { Text(sub) }
-                }
-            }
-        }
-        .disabled(candidates.isEmpty)
     }
 }

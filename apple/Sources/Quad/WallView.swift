@@ -16,6 +16,7 @@ struct WallView: View {
     @State private var barFrame = CGRect.zero
     @State private var buttonsFrame = CGRect.zero
     @State private var menuOpen = false
+    @State private var topInset: CGFloat = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -26,9 +27,15 @@ struct WallView: View {
                     ForEach(model.placements.map(\.slot), id: \.self) { slot in
                         PlayerLayerView(player: tiles[slot - 1].player)
                             .overlay(alignment: .topLeading) {
-                                TileLabel(entry: WallState.entry(for: slot, in: client.state), heard: model.audible == slot)
-                                    .padding()
-                                    .opacity(controlsVisible ? 1 : 0)
+                                TileMenu(
+                                    model: model, tile: slot, state: client.state,
+                                    swap: { client.swap(slot, $0) }, place: { client.place($0, in: slot) }
+                                )
+                                .padding([.horizontal, .bottom])
+                                .padding(.top, topPadding(slot))
+                                .opacity(controlsVisible ? 1 : 0)
+                                // a faded label opens no menu
+                                .allowsHitTesting(controlsVisible)
                             }
                             .layoutValue(key: SlotKey.self, value: slot)
                     }
@@ -66,7 +73,8 @@ struct WallView: View {
         .background(WindowChrome(
             controlsVisible: controlsVisible,
             onPointer: { pointerMoved(to: $0) },
-            onButtonsFrame: { buttonsFrame = $0 }
+            onButtonsFrame: { buttonsFrame = $0 },
+            onTopInset: { topInset = $0 }
         ))
         // every tile's slot and frame: a new layout can keep the same slots and the same size
         .onChange(of: model.placements.map { [Double($0.slot), $0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }, initial: true) { sync() }
@@ -88,6 +96,13 @@ struct WallView: View {
         feed.size = model.size
         feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame) }
         feed.view?.relayout()
+    }
+
+    /// A top-row label sits just under the title-bar strip, as far below it as the window buttons
+    /// sit below the window's edge; nil keeps the normal margin, as in full screen.
+    private func topPadding(_ slot: Int) -> CGFloat? {
+        guard topInset > 0, (model.placements.first { $0.slot == slot }?.frame.minY ?? 1) < 0.5 else { return nil }
+        return topInset + 6
     }
 
     /// Routes a pointer position from `WindowChrome`'s tracking area (the one source that

@@ -1,9 +1,9 @@
 import QuadCore
 import SwiftUI
 
-/// A tile's passive label: its number and streamer, a speaker mark on the tile heard, and the
-/// category on a second line under the name. Each line truncates at the tile's edge, which the
-/// overlay's proposal sets; the label takes no clicks.
+/// A tile's label: its number and streamer, a speaker mark on the tile heard, and the category on
+/// a second line under the name. Each line truncates at the tile's edge, which the overlay's
+/// proposal sets. `TileMenu` makes it the button of the tile's menu.
 struct TileLabel: View {
     let entry: WallState.SwapEntry
     let heard: Bool
@@ -30,7 +30,6 @@ struct TileLabel: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(AppKitGlass(radius: 12))
-        .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
     }
 }
