@@ -1362,6 +1362,20 @@ class TestCushionTarget:
         assert start_back(segs, set(), cushion=3.0) == 4
 
 
+def _released_lag(state: lowlat._Slot) -> float | None:
+    """How far the edge trailed the source as its newest part went out.
+
+    behind() at any other moment adds the time since that release, up to a part:
+    two samples a few releases apart would differ by as much as their phases do.
+    """
+    now, wall = asyncio.get_running_loop().time(), time.time()
+    for seg in reversed(state.segs):
+        if released := seg.released(now):
+            at = seg.parts[released - 1].release
+            return state.behind(at, wall - (now - at))
+    return None
+
+
 async def test_a_streamed_source_settles_to_a_small_cushion(setup, monkeypatch):
     relay, add, client, ll = setup
     # minutes of settling, compressed
@@ -1371,13 +1385,12 @@ async def test_a_streamed_source_settles_to_a_small_cushion(setup, monkeypatch):
     source.announce = "hint"
     await _playlist(client)
     state = ll.slot(1)
-    loop = asyncio.get_running_loop()
     await asyncio.sleep(4)
-    before = state.behind(loop.time(), time.time())
+    before = _released_lag(state)
     for _ in range(30):
         await _playlist(client)
         await asyncio.sleep(0.5)
-    after = state.behind(loop.time(), time.time())
+    after = _released_lag(state)
     # a source streamed as it is written arrives on time: the cushion falls to the floor
     assert state.cushion_target == CUSHION_MIN, state.cushion_target
     assert state.lateness.worst() + CUSHION_MARGIN <= CUSHION_MIN + 0.1
@@ -1497,15 +1510,14 @@ async def test_a_running_stream_comes_down_to_its_target(setup, monkeypatch):
     await _playlist(client)
     state = ll.slot(1)
     state.lateness.window = 3.0
-    loop = asyncio.get_running_loop()
     await asyncio.sleep(5)
-    before = state.behind(loop.time(), time.time())
+    before = _released_lag(state)
     source.announce = "hint"
     with structlog.testing.capture_logs() as logs:
         for _ in range(36):
             assert await _playlist(client)
             await asyncio.sleep(0.5)
-    after = state.behind(loop.time(), time.time())
+    after = _released_lag(state)
     assert state.cushion_target == CUSHION_MIN
     assert any(e["event"] == "relay ll cushion shed" and e.get("partial") for e in logs)
     assert before is not None and after is not None and after < before - 1.0, (before, after)
