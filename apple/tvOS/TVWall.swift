@@ -11,6 +11,7 @@ struct TVWall: View {
     let address: ServerAddress
     let browser: ServerBrowser
     @State private var settingsShown = false
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         Grid(horizontalSpacing: 0, verticalSpacing: 0) {
@@ -26,6 +27,16 @@ struct TVWall: View {
             sync()
         }
         .onChange(of: model.audible) { sync() }
+        // tvOS pauses the players on the Home screen and resumes the app where it was, minutes
+        // behind the live edge; stopping them there and starting fresh items on return keeps
+        // every tile live
+        .onChange(of: phase) { _, p in
+            switch p {
+            case .background: tiles.forEach { $0.setShown(false) }
+            case .active: tiles.forEach { $0.setShown(true) }
+            default: break
+            }
+        }
         .alert(
             "The wall did not change",
             isPresented: Binding(get: { client.actionError != nil }, set: { if !$0 { client.actionError = nil } })
