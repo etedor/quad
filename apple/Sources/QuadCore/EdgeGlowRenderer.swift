@@ -61,7 +61,8 @@ public final class EdgeGlowRenderer {
         // each side adds its weighted Oklab colour, its weight and its weighted chroma; compose
         // divides them by the weight
         guard let cache = c, let edge = pipe("side", "light", [.rgba16Float, .r16Float], adding: true),
-              let compose = pipe("full", "compose", [.bgra8Unorm]) else { return nil }
+              // 16 bits a channel: the glow's wide, dim gradients show steps in 8
+              let compose = pipe("full", "compose", [.rgba16Unorm]) else { return nil }
         self.device = device
         self.queue = queue
         self.edge = edge
@@ -111,7 +112,7 @@ public final class EdgeGlowRenderer {
         enc.endEncoding()
         blur.encode(commandBuffer: cmd, sourceTexture: c.light, destinationTexture: c.soft)
         blur.encode(commandBuffer: cmd, sourceTexture: c.chroma, destinationTexture: c.softChroma)
-        guard let outTex = plane(out, 0, .bgra8Unorm) else { return }
+        guard let outTex = plane(out, 0, .rgba16Unorm) else { return }
         let fin = MTLRenderPassDescriptor()
         fin.colorAttachments[0].texture = outTex
         fin.colorAttachments[0].loadAction = .dontCare
@@ -197,7 +198,7 @@ public final class EdgeGlowRenderer {
         if pool?.size != size {
             var p: CVPixelBufferPool?
             CVPixelBufferPoolCreate(nil, nil, [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_64RGBALE,
                 kCVPixelBufferWidthKey as String: Int(size.width), kCVPixelBufferHeightKey as String: Int(size.height),
                 kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
                 kCVPixelBufferMetalCompatibilityKey as String: true,
@@ -297,9 +298,10 @@ public final class EdgeGlowRenderer {
         if (v.a <= 1e-4) return 0;
         float3 lab = v.rgb / v.a;
         float hue = length(lab.yz), want = chroma.sample(s, in.p).r / v.a;
-        if (hue > 1e-4) lab.yz *= want / hue;
+        // 1.15: a little more vivid than the picture's edge, which the fade and blur dull
+        if (hue > 1e-4) lab.yz *= 1.15 * want / hue;
         float3 colour = toSRGB(saturate(fromOklab(lab)));
-        float a = 0.9 * min(v.a, 1.0);
+        float a = 0.75 * min(v.a, 1.0);
         return float4(colour * a, a);
     }
     """

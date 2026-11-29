@@ -22,6 +22,12 @@ private func picture(y: UInt8, cb: UInt8, cr: UInt8) -> CVPixelBuffer {
     return b
 }
 
+/// A canvas pixel as RGBA on a 0–255 scale, from the 16-bit output; canvas y up becomes row 99 - y.
+private func pixel(_ s: IOSurface, _ x: Int, _ y: Int) -> [Double] {
+    let p = (s.baseAddress + (99 - y) * s.bytesPerRow).assumingMemoryBound(to: UInt16.self) + x * 4
+    return (0..<4).map { Double(p[$0]) / 257 }
+}
+
 @MainActor @Test func edgeGlowLightsTheStripWithTheSideColourAndFades() async throws {
     let r = try #require(EdgeGlowRenderer(falloff: 11, blurSigma: 4))
     // a red tile in the lower half of a 100×100 canvas, lit from its top side
@@ -32,10 +38,9 @@ private func picture(y: UInt8, cb: UInt8, cr: UInt8) -> CVPixelBuffer {
     }
     surface.lock(options: .readOnly, seed: nil)
     defer { surface.unlock(options: .readOnly, seed: nil) }
-    // BGRA rows from the top: canvas y up becomes row = 99 - y
     func px(_ x: Int, _ y: Int) -> (b: Int, g: Int, r: Int, a: Int) {
-        let p = surface.baseAddress.assumingMemoryBound(to: UInt8.self) + (99 - y) * surface.bytesPerRow + x * 4
-        return (Int(p[0]), Int(p[1]), Int(p[2]), Int(p[3]))
+        let p = pixel(surface, x, y)
+        return (Int(p[2]), Int(p[1]), Int(p[0]), Int(p[3]))
     }
     let near = px(50, 48), far = px(50, 75), below = px(50, 2)
     #expect(near.a > 100, "light just above the top side: \(near)")
@@ -57,8 +62,8 @@ private func picture(y: UInt8, cb: UInt8, cr: UInt8) -> CVPixelBuffer {
     }
     surface.lock(options: .readOnly, seed: nil)
     defer { surface.unlock(options: .readOnly, seed: nil) }
-    let p = surface.baseAddress.assumingMemoryBound(to: UInt8.self) + (99 - 45) * surface.bytesPerRow + 50 * 4
-    let (b, g, rr, a) = (Double(p[0]), Double(p[1]), Double(p[2]), Double(p[3]))
+    let p = pixel(surface, 50, 45)
+    let (rr, g, b, a) = (p[0], p[1], p[2], p[3])
     // where the two meet, the colour keeps its chroma: a purple, not the grey a linear mean gives
     #expect(a > 60)
     #expect(max(rr, b) - g > 0.35 * a, "seam colour b\(b) g\(g) r\(rr) a\(a)")
@@ -76,8 +81,8 @@ private func picture(y: UInt8, cb: UInt8, cr: UInt8) -> CVPixelBuffer {
     }
     surface.lock(options: .readOnly, seed: nil)
     defer { surface.unlock(options: .readOnly, seed: nil) }
-    let p = surface.baseAddress.assumingMemoryBound(to: UInt8.self) + (99 - 45) * surface.bytesPerRow + 50 * 4
-    let c = [Double(p[0]), Double(p[1]), Double(p[2])], a = Double(p[3])
+    let p = pixel(surface, 50, 45)
+    let c = [p[0], p[1], p[2]], a = p[3]
     #expect(a > 60)
     #expect(c.max()! - c.min()! > 0.3 * a, "seam colour bgr \(c) a \(a)")
 }
