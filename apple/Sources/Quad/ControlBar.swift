@@ -31,11 +31,13 @@ struct ControlBar: View {
 /// Layouts and View > Layouts both hold it.
 struct LayoutPicker: View {
     @Bindable var model: WallModel
+    // the thumbnails render once, so they take the purple for this scheme
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Picker("Layouts", selection: Binding(get: { model.index }, set: { model.choose(index: $0) })) {
             ForEach(Array(model.layouts.enumerated()), id: \.offset) { i, l in
-                Label { Text(WallModel.title(l)) } icon: { Image(nsImage: LayoutThumbnail.image(l)) }
+                Label { Text(WallModel.title(l)) } icon: { LayoutThumbnail.image(l, scheme: scheme) }
                     .tag(i)
             }
         }
