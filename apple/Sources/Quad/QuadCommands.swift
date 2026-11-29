@@ -10,11 +10,7 @@ struct QuadCommands: Commands {
     var body: some Commands {
         CommandGroup(before: .toolbar) {
             Menu("Layouts") {
-                ForEach(Array(model.layouts.enumerated()), id: \.offset) { i, l in
-                    Toggle(isOn: Binding(get: { model.index == i }, set: { if $0 { model.choose(index: i) } })) {
-                        Label { Text(WallModel.title(l)) } icon: { Image(nsImage: LayoutThumbnail.image(l)) }
-                    }
-                }
+                LayoutPicker(model: model)
             }
             Menu("Swap") {
                 ForEach(model.placements.map(\.slot), id: \.self) { slot in
