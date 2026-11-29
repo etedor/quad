@@ -12,13 +12,23 @@ public final class WallClient {
     /// The text of the last failed action, for an alert; the alert clears it.
     public var actionError: String?
 
-    @ObservationIgnored private let root: URL
+    @ObservationIgnored private var base: URL
     @ObservationIgnored private var events: Task<Void, Never>?
     private static let log = Logger(subsystem: "net.et42.quad", category: "state")
 
-    /// `root` defaults to the host that serves the tiles.
-    public init(root: URL = URL(string: "/", relativeTo: TileModel.baseURL)!.absoluteURL) {
-        self.root = root
+    public init(base: URL) {
+        self.base = base
+    }
+
+    /// Follows another server: the old stream stops, the state clears, and the new one connects.
+    public func setBase(_ url: URL) {
+        guard url != base else { return }
+        base = url
+        state = nil
+        let running = events != nil
+        events?.cancel()
+        events = nil
+        if running { start() }
     }
 
     /// Follows `/api/events`, connecting again 2 s after the stream stops.
@@ -34,7 +44,7 @@ public final class WallClient {
 
     private func listen() async {
         // a request with no Origin or Sec-Fetch-Site header needs no page token
-        var req = URLRequest(url: root.appending(path: "api/events"))
+        var req = URLRequest(url: ServerURL.api(base, "api/events"))
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         do {
             let (bytes, response) = try await URLSession.shared.bytes(for: req)
@@ -45,6 +55,8 @@ public final class WallClient {
             }
             // each event is one data line holding the full state; keepalives start with ":"
             for try await line in bytes.lines where line.hasPrefix("data:") {
+                // a stream from the server before a change mustn't overwrite the new one's state
+                guard !Task.isCancelled else { break }
                 do {
                     state = try WallState.decode(Data(line.dropFirst(5).utf8))
                 } catch {
@@ -61,7 +73,7 @@ public final class WallClient {
 
     /// Posts `action` to `/api/actions`; a failure sets `actionError`.
     public func send(_ action: WallState.Action) {
-        var req = URLRequest(url: root.appending(path: "api/actions"))
+        var req = URLRequest(url: ServerURL.api(base, "api/actions"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = action.body

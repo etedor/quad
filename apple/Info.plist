@@ -22,6 +22,12 @@
 	<string>26.0</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_quad._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Quad looks for Quad servers on this network.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

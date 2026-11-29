@@ -6,7 +6,8 @@ import os
 public final class TileModel {
     public let slot: Int
     public let player = AVPlayer()
-    public static var baseURL = URL(string: "https://quadlink.et42.net/streams/ll/")!
+    /// The server's base URL; `setBase` changes it.
+    public private(set) var base: URL
 
     private var observers: [NSObjectProtocol] = []
     // `log show --predicate 'subsystem == "net.et42.quad"'` reads a tile's history; notice level
@@ -28,10 +29,11 @@ public final class TileModel {
     /// The newest frame that `newFrame()` returned, kept for ticks when this tile has none.
     public var lastFrame: CVPixelBuffer?
 
-    var url: URL { Self.baseURL.appendingPathComponent("\(slot)") }
+    var url: URL { ServerURL.stream(base, tile: slot) }
 
-    public init(slot: Int) {
+    public init(slot: Int, base: URL) {
         self.slot = slot
+        self.base = base
         player.isMuted = true
         waiting = player.observe(\.timeControlStatus) { [slot] player, _ in
             let state = ["paused", "waiting", "playing"][player.timeControlStatus.rawValue]
@@ -75,6 +77,13 @@ public final class TileModel {
             observers = []
             player.replaceCurrentItem(with: nil)
         }
+    }
+
+    /// Plays from another server; a tile on screen starts again from it at once.
+    public func setBase(_ url: URL) {
+        guard url != base else { return }
+        base = url
+        if shown { restart("server changed") }
     }
 
     public func restart(_ why: String) {

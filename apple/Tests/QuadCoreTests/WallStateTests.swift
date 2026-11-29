@@ -75,3 +75,37 @@ private func fixture() throws -> WallState {
     #expect(String(decoding: WallState.Action.unpin(tile: 4).body, as: UTF8.self)
         == #"{"action":"unpin","slot":3}"#)
 }
+
+@Test func baseURLFromSRVAndTXT() {
+    #expect(ServerURL.from(host: "quadlink.et42.net.", port: 443, scheme: "https", path: "/")?.absoluteString
+        == "https://quadlink.et42.net/")
+    #expect(ServerURL.from(host: "quad.lan.", port: 80, scheme: "http", path: "/")?.absoluteString
+        == "http://quad.lan/")
+    #expect(ServerURL.from(host: "quad.lan", port: 8080, scheme: "http", path: "/quad")?.absoluteString
+        == "http://quad.lan:8080/quad/")
+    #expect(ServerURL.from(host: "quad.lan", port: 8443, scheme: nil, path: nil)?.absoluteString
+        == "https://quad.lan:8443/")
+}
+
+@Test func typedURLsAreValidated() throws {
+    #expect(try ServerURL.parse("  https://quadlink.et42.net ").get().absoluteString == "https://quadlink.et42.net/")
+    #expect(try ServerURL.parse("HTTP://quad.lan:8080/quad?x=1").get().absoluteString == "http://quad.lan:8080/quad/")
+    #expect(ServerURL.parse("ftp://quad.lan/") == .failure(.scheme))
+    #expect(ServerURL.parse("quad.lan") == .failure(.scheme))
+    #expect(ServerURL.parse("https:///streams") == .failure(.host))
+}
+
+@Test func streamAndAPIURLsFollowTheBase() throws {
+    let base = try ServerURL.parse("http://quad.lan:8080/quad/").get()
+    #expect(ServerURL.stream(base, tile: 3).absoluteString == "http://quad.lan:8080/quad/streams/ll/3")
+    #expect(ServerURL.api(base, "api/events").absoluteString == "http://quad.lan:8080/quad/api/events")
+    #expect(ServerURL.stream(ServerURL.fallback, tile: 1).absoluteString == "https://quadlink.et42.net/streams/ll/1")
+}
+
+@MainActor @Test func addressDefaultsToTheFallbackAndPersists() {
+    let d = UserDefaults(suiteName: NSTemporaryDirectory() + "quad-test-\(UUID().uuidString)")!
+    let a = ServerAddress(defaults: d)
+    #expect(a.base == ServerURL.fallback)
+    a.use(URL(string: "http://quad.lan/")!)
+    #expect(ServerAddress(defaults: d).base.absoluteString == "http://quad.lan/")
+}

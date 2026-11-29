@@ -5,24 +5,38 @@ import SwiftUI
 struct QuadApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = WallModel()
-    @State private var client = WallClient()
-    @State private var tiles = WallModel.slots.map { TileModel(slot: $0) }
+    @State private var address: ServerAddress
+    @State private var client: WallClient
+    @State private var tiles: [TileModel]
+    @State private var browser = ServerBrowser()
 
     init() {
         // AppKit's saved state survives a killed app and can hold "no windows", which then opens
         // nothing at launch; the wall has no state worth restoring
         UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
+        let address = ServerAddress()
+        _address = State(initialValue: address)
+        _client = State(initialValue: WallClient(base: address.base))
+        _tiles = State(initialValue: WallModel.slots.map { TileModel(slot: $0, base: address.base) })
     }
 
     var body: some Scene {
         // one window: the wall is the app
         Window("Quad", id: "wall") {
             WallView(model: model, client: client, tiles: tiles)
+                .onChange(of: address.base) { _, base in
+                    client.setBase(base)
+                    tiles.forEach { $0.setBase(base) }
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 720)
         .restorationBehavior(.disabled)
         .commands { QuadCommands(model: model, client: client) }
+
+        Settings {
+            ServerSettings(address: address, browser: browser)
+        }
     }
 }
 
