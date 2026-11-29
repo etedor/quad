@@ -126,7 +126,8 @@ struct TileLabel: View {
     let heard: Bool
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        // the circle centres on the whole text block: both lines, or the name alone
+        HStack(alignment: .center, spacing: 6) {
             Image(systemName: "\(entry.tile).circle.fill")
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {

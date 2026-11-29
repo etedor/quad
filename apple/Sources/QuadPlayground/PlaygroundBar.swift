@@ -17,7 +17,7 @@ struct PlaygroundBar: View {
                 }
                 let mute = model.muteItem
                 Button { model.toggleMute() } label: { SpeakerSymbol(symbol: mute.symbol) }
-                    .buttonStyle(.borderless)
+                    .barCircle()
                     .help(mute.title)
                     .accessibilityLabel(mute.title)
             }
@@ -44,10 +44,8 @@ struct LayoutsMenu: View {
             Image(systemName: "rectangle.split.2x2")
         }
         .menuStyle(.button)
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
         .menuIndicator(.hidden)
-        .fixedSize()
+        .barCircle()
         .help("Layouts")
         .accessibilityLabel("Layouts")
     }
@@ -95,11 +93,20 @@ struct TileMenu: View {
             Text("\(tile)")
         }
         .menuStyle(.button)
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
         .menuIndicator(.hidden)
-        .fixedSize()
+        .barCircle()
         .help(me.title)
         .accessibilityLabel("Tile \(tile), \(me.title)")
+    }
+}
+
+extension View {
+    /// The bar's one button look: a purple glass circle with a white symbol. Prominent glass
+    /// fills with the tint; plain glass stays clear and reads dark over dark video.
+    func barCircle() -> some View {
+        buttonStyle(.glassProminent)
+            .buttonBorderShape(.circle)
+            .tint(.quadPurple)
+            .fixedSize()
     }
 }
