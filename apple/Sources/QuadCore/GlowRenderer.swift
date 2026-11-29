@@ -3,7 +3,11 @@ import Metal
 import MetalPerformanceShaders
 
 /// Draws the ambient glow on the GPU: each lit tile's frame into two small canvases, the wash and
-/// the spills, blurs both, and composes them into an IOSurface that a plain layer shows.
+/// the spills, blurs both, and composes them into an IOSurface that a plain layer shows. A tile
+/// lights only past its sides that face a strip, so none of its light shows behind or through a
+/// neighbour; its light fades with distance from it, so near a small tile its own glow outweighs a
+/// large tile's far-reaching wash; and overlapping pictures mix in Oklab with their mean chroma
+/// kept, so two vivid hues meet as a hue between them where a linear mean turns them pale.
 ///
 /// Core Image filters on the player layers would look the same, but make the window server blur
 /// full-size video every frame, at about twice the power of this canvas of a few thousand pixels.
@@ -13,13 +17,12 @@ public final class GlowRenderer {
         // where the picture lands on each canvas, in canvas pixels, y up
         public let wash: CGRect
         public let spill: CGRect
-        /// The tile itself on the canvas, for the occlusion and proximity fixes.
+        /// The tile itself on the canvas, which the light fades with distance from.
         public let tile: CGRect
-        /// The tile's sides that face a strip (GlowGeometry.edges), for the occlusion fix.
+        /// The tile's sides that face a strip (GlowGeometry.edges); past the others it gives no light.
         public let sides: Set<GlowGeometry.Side>
 
-        public init(frame: CVPixelBuffer, wash: CGRect, spill: CGRect, tile: CGRect = .zero,
-                    sides: Set<GlowGeometry.Side> = Set(GlowGeometry.Side.allCases)) {
+        public init(frame: CVPixelBuffer, wash: CGRect, spill: CGRect, tile: CGRect, sides: Set<GlowGeometry.Side>) {
             self.frame = frame
             self.wash = wash
             self.spill = spill
@@ -28,21 +31,6 @@ public final class GlowRenderer {
         }
     }
 
-    /// Fixes on trial, each off by default, which leaves the glow as it was.
-    public struct Fixes: Equatable {
-        /// A tile lights only past its sides that face a strip: past a side against another tile
-        /// or the view's edge its light fades out, so none shows behind or through a neighbour.
-        public var occlusion = false
-        /// A tile's light fades with distance from the tile, so near a small tile its own glow
-        /// outweighs a large tile's far-reaching wash.
-        public var proximity = false
-        /// Overlapping pictures mix in Oklab with their mean chroma kept, so two vivid hues meet
-        /// as a hue between them; the linear mean turns them pale.
-        public var perceptual = false
-        public init() {}
-    }
-
-    public var fixes = Fixes()
 
     private let device: MTLDevice
     private let queue: MTLCommandQueue
@@ -123,7 +111,6 @@ public final class GlowRenderer {
                   let y = plane(item.frame, 0, .r8Unorm), let cbcr = plane(item.frame, 1, .rg8Unorm) else { return nil }
             return (y, cbcr, item)
         }
-        let f = fixes
         for (target, chroma, rect, sigma) in [(c.wash, c.washChroma, \Item.wash, washSigma),
                                              (c.spill, c.spillChroma, \Item.spill, spillSigma)] {
             let pass = MTLRenderPassDescriptor()
@@ -143,9 +130,8 @@ public final class GlowRenderer {
                     tile: SIMD4(Float(t.minX), Float(t.minY), Float(t.maxX), Float(t.maxY)),
                     // a y-up canvas puts the view's top side at the tile's maxY
                     emit: SIMD4(emits(.top), emits(.bottom), emits(.left), emits(.right)),
-                    // the falloff and the occlusion's feather follow the canvas's blur
-                    opts: SIMD4(sigma, sigma, f.occlusion ? 1 : 0, f.proximity ? 1 : 0),
-                    more: SIMD4(f.perceptual ? 1 : 0, Float(size.width), Float(size.height), 0),
+                    // the falloff and the feather past an unlit side follow the canvas's blur
+                    opts: SIMD4(sigma, sigma, Float(size.width), Float(size.height)),
                     step: SIMD2(Float(1 / (4 * max(r.width, 1))), Float(1 / (4 * max(r.height, 1))))
                 )
                 enc.setVertexBytes(&q, length: MemoryLayout<Quad>.stride, index: 0)
@@ -158,10 +144,8 @@ public final class GlowRenderer {
         }
         washBlur.encode(commandBuffer: cmd, sourceTexture: c.wash, destinationTexture: c.washOut)
         spillBlur.encode(commandBuffer: cmd, sourceTexture: c.spill, destinationTexture: c.spillOut)
-        if f.perceptual {
-            washBlur.encode(commandBuffer: cmd, sourceTexture: c.washChroma, destinationTexture: c.washChromaOut)
-            spillBlur.encode(commandBuffer: cmd, sourceTexture: c.spillChroma, destinationTexture: c.spillChromaOut)
-        }
+        washBlur.encode(commandBuffer: cmd, sourceTexture: c.washChroma, destinationTexture: c.washChromaOut)
+        spillBlur.encode(commandBuffer: cmd, sourceTexture: c.spillChroma, destinationTexture: c.spillChromaOut)
         guard let outTex = plane(out, 0, .bgra8Unorm) else { return }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = outTex
@@ -173,8 +157,6 @@ public final class GlowRenderer {
         enc.setFragmentTexture(c.spillOut, index: 1)
         enc.setFragmentTexture(c.washChromaOut, index: 2)
         enc.setFragmentTexture(c.spillChromaOut, index: 3)
-        var perceptual: Float = f.perceptual ? 1 : 0
-        enc.setFragmentBytes(&perceptual, length: MemoryLayout<Float>.stride, index: 0)
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         enc.endEncoding()
         busy = true
@@ -231,14 +213,13 @@ public final class GlowRenderer {
         return buf
     }
 
-    /// One picture on a canvas, in canvas pixels, y up. opts: falloff sigma, occlusion feather,
-    /// occlusion on, proximity on; more: perceptual on, canvas width and height.
+    /// One picture on a canvas, in canvas pixels, y up. opts: falloff sigma, feather past an
+    /// unlit side, canvas width and height.
     private struct Quad {
         var box: SIMD4<Float>
         var tile: SIMD4<Float>
         var emit: SIMD4<Float>
         var opts: SIMD4<Float>
-        var more: SIMD4<Float>
         var step: SIMD2<Float>
     }
 
@@ -248,14 +229,14 @@ public final class GlowRenderer {
     private static let shaders = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Quad { float4 box; float4 tile; float4 emit; float4 opts; float4 more; float2 step; };
+    struct Quad { float4 box; float4 tile; float4 emit; float4 opts; float2 step; };
     struct VOut { float4 pos [[position]]; float2 uv; float2 p; };
     // "quad" is reserved in Metal
     vertex VOut placed(uint vid [[vertex_id]], constant Quad& q [[buffer(0)]]) {
         float2 c = float2(vid & 1, vid >> 1);
         float2 p = mix(q.box.xy, q.box.zw, c);
         VOut o;
-        o.pos = float4(p / q.more.yz * 2 - 1, 0, 1);
+        o.pos = float4(p / q.opts.zw * 2 - 1, 0, 1);
         o.uv = float2(c.x, 1 - c.y);
         o.p = p;
         return o;
@@ -287,36 +268,25 @@ public final class GlowRenderer {
                       -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s);
     }
     struct Picture { float4 colour [[color(0)]]; float chroma [[color(1)]]; };
-    // a picture's weight is 1, as it always was, unless a fix shapes it: proximity fades it as a
-    // Gaussian in the distance from the tile; occlusion fades it out past each side that faces
-    // no strip, over the canvas's blur sigma, so the blur leaves no hard line
+    // a picture's weight fades as a Gaussian in the distance from the tile, and out past each side
+    // that faces no strip, over the canvas's blur sigma, so the blur leaves no hard line
     fragment Picture picture(VOut in [[stage_in]], texture2d<float> y [[texture(0)]],
                              texture2d<float> c [[texture(1)]], constant Quad& q [[buffer(0)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
-        float w = 1;
         float2 p = in.p;
-        if (q.opts.w > 0.5) {
-            float2 out = max(max(q.tile.xy - p, p - q.tile.zw), 0.0);
-            float d2 = dot(out, out);
-            w *= exp(-d2 / (2 * q.opts.x * q.opts.x));
-        }
-        if (q.opts.z > 0.5) {
-            float f = q.opts.y;
-            if (q.emit.x < 0.5) w *= 1 - smoothstep(0.0, f, p.y - q.tile.w);
-            if (q.emit.y < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.y - p.y);
-            if (q.emit.z < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.x - p.x);
-            if (q.emit.w < 0.5) w *= 1 - smoothstep(0.0, f, p.x - q.tile.z);
-        }
+        float2 out = max(max(q.tile.xy - p, p - q.tile.zw), 0.0);
+        float w = exp(-dot(out, out) / (2 * q.opts.x * q.opts.x));
+        float f = q.opts.y;
+        if (q.emit.x < 0.5) w *= 1 - smoothstep(0.0, f, p.y - q.tile.w);
+        if (q.emit.y < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.y - p.y);
+        if (q.emit.z < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.x - p.x);
+        if (q.emit.w < 0.5) w *= 1 - smoothstep(0.0, f, p.x - q.tile.z);
         float3 sum = 0;
         for (int i = 0; i < 4; i++)
             for (int j = 0; j < 4; j++)
                 sum += toLinear(saturate(rgb(y, c, s, in.uv + (float2(i, j) - 1.5) * q.step)));
-        float3 lin = sum / 16;
-        if (q.more.x > 0.5) {
-            float3 lab = toOklab(lin);
-            return { float4(lab * w, w), length(lab.yz) * w };
-        }
-        return { float4(lin * w, w), 0 };
+        float3 lab = toOklab(sum / 16);
+        return { float4(lab * w, w), length(lab.yz) * w };
     }
     vertex VOut full(uint vid [[vertex_id]]) {
         float2 c = float2(vid & 1, vid >> 1);
@@ -326,28 +296,23 @@ public final class GlowRenderer {
         o.p = 0;
         return o;
     }
-    // summed weighted pictures in, premultiplied sRGB out: alpha sums the weights, so rgb / a is
-    // the weighted mean, and coverage tops out at one where they overlap. In the perceptual mix
-    // the mean is Oklab, its hue kept and its chroma set back to the mean chroma
-    static float4 encode(float4 p, float chroma, bool perceptual) {
+    // summed weighted Oklab pictures in, premultiplied sRGB out: alpha sums the weights, so
+    // rgb / a is the weighted mean, its hue kept and its chroma set back to the mean chroma, and
+    // coverage tops out at one where they overlap
+    static float4 encode(float4 p, float chroma) {
         if (p.a <= 0) return 0;
         float a = min(p.a, 1.0);
-        float3 lin = p.rgb / p.a;
-        if (perceptual) {
-            float3 lab = lin;
-            float hue = length(lab.yz), want = chroma / p.a;
-            if (hue > 1e-4) lab.yz *= want / hue;
-            lin = fromOklab(lab);
-        }
-        return float4(toSRGB(saturate(lin)) * a, a);
+        float3 lab = p.rgb / p.a;
+        float hue = length(lab.yz), want = chroma / p.a;
+        if (hue > 1e-4) lab.yz *= want / hue;
+        return float4(toSRGB(saturate(fromOklab(lab))) * a, a);
     }
     fragment float4 compose(VOut in [[stage_in]], texture2d<float> wash [[texture(0)]],
                             texture2d<float> spill [[texture(1)]], texture2d<float> washChroma [[texture(2)]],
-                            texture2d<float> spillChroma [[texture(3)]], constant float& perceptual [[buffer(0)]]) {
+                            texture2d<float> spillChroma [[texture(3)]]) {
         constexpr sampler s(filter::linear);
-        bool pm = perceptual > 0.5;
-        float4 w = encode(wash.sample(s, in.uv), washChroma.sample(s, in.uv).r, pm) * 0.32;
-        float4 p = encode(spill.sample(s, in.uv), spillChroma.sample(s, in.uv).r, pm) * 0.64;
+        float4 w = encode(wash.sample(s, in.uv), washChroma.sample(s, in.uv).r) * 0.32;
+        float4 p = encode(spill.sample(s, in.uv), spillChroma.sample(s, in.uv).r) * 0.64;
         return p + w * (1 - p.a);
     }
     """

@@ -3,9 +3,6 @@ import SwiftUI
 
 /// What the glow draws from: the lit tiles and the view's size, kept current by WallView.
 final class GlowFeed {
-    /// The glow fixes on trial, which the playground's Glow menu switches; all off in the app.
-    static var fixes = GlowRenderer.Fixes()
-
     /// Each lit tile, and its sides that face a strip.
     var lit: [(tile: TileModel, frame: CGRect, sides: Set<GlowGeometry.Side>)] = []
     var size: CGSize = .zero
@@ -89,7 +86,6 @@ final class GlowNSView: NSView {
             return GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill,
                                      tile: GlowGeometry.onCanvas(f, in: size), sides: sides)
         }
-        renderer.fixes = GlowFeed.fixes
         renderer.render(items, size: GlowGeometry.canvas(for: size)) { [weak self] surface in
             CATransaction.begin()
             CATransaction.setDisableActions(true)
