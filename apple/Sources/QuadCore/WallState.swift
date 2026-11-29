@@ -8,26 +8,26 @@ public struct WallState: Decodable, Equatable {
 
     public struct Slot: Decodable, Equatable {
         /// 0-based; see `apiSlot(tile:)`.
-        public var slot: Int
-        public var channel: String?
-        public var displayName: String?
-        public var category: String?
+        public let slot: Int
+        public let channel: String?
+        public let displayName: String?
+        public let category: String?
     }
 
     public struct Channel: Decodable, Equatable {
-        public var channel: String
-        public var displayName: String
-        public var category: String?
-        public var state: String
+        public let channel: String
+        public let displayName: String
+        public let category: String?
+        public let state: String
         /// 0-based; see `apiSlot(tile:)`.
-        public var slot: Int?
-        public var extra: Bool
-        public var priority: Double?
+        public let slot: Int?
+        public let extra: Bool
+        public let priority: Double?
     }
 
-    public var v: Int
-    public var slots: [Slot]
-    public var channels: [Channel]
+    public let v: Int
+    public let slots: [Slot]
+    public let channels: [Channel]
 
     public static func decode(_ data: Data) throws -> WallState {
         let d = JSONDecoder()
