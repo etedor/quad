@@ -1,41 +1,29 @@
 import QuadCore
 import SwiftUI
 
-/// The control bar: a Layouts pull-down, one pull-down per tile, then Speaker. `Source` is the
-/// server in Quad and a local mock in the playground.
-struct ControlBar<Source: WallSource>: View {
+/// The window toolbar: Layouts, one pull-down per tile, then Speaker, as three groups the system
+/// spaces and styles. `Source` is the server in Quad and a local mock in the playground.
+struct WallToolbar<Source: WallSource>: ToolbarContent {
     @Bindable var model: WallModel
     let source: Source
 
-    // one circle's size, measured from Layouts, so the borderless Speaker takes the same slot
-    @State private var slot: CGSize?
-
-    var body: some View {
-        let _ = debugLog.notice("ControlBar body")
-        GlassEffectContainer(spacing: 8) {
-            // three groups, Layouts | 1-4 | Speaker: 8 pt inside a group and from the capsule's
-            // edges, twice that between groups
-            HStack(spacing: 16) {
-                LayoutsMenu(model: model)
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: {
-                        debugLog.notice("ControlBar slot \($0.width) x \($0.height)")
-                        slot = $0
-                    }
-                HStack(spacing: 8) {
-                    ForEach(WallModel.slots, id: \.self) { tile in
-                        TileMenu(model: model, source: source, tile: tile)
-                    }
-                }
-                let mute = model.muteItem
-                Button { model.toggleMute() } label: { SpeakerSymbol(symbol: mute.symbol) }
-                    .buttonStyle(.borderless)
-                    .frame(width: slot?.width, height: slot?.height)
-                    .help(mute.title)
-                    .accessibilityLabel(mute.title)
+    var body: some ToolbarContent {
+        ToolbarItem {
+            LayoutsMenu(model: model)
+        }
+        ToolbarSpacer(.fixed)
+        ToolbarItemGroup {
+            ForEach(WallModel.slots, id: \.self) { tile in
+                TileMenu(model: model, source: source, tile: tile)
             }
-            .font(.system(size: 15))
-            .padding(8)
-            .glassEffect(.regular.interactive(), in: .capsule)
+        }
+        ToolbarSpacer(.fixed)
+        ToolbarItem {
+            let mute = model.muteItem
+            Button { model.toggleMute() } label: {
+                Label { Text(mute.title) } icon: { SpeakerSymbol(symbol: mute.symbol) }
+            }
+            .help(mute.title)
         }
     }
 }
@@ -52,13 +40,9 @@ struct LayoutsMenu: View {
                 }
             }
         } label: {
-            Image(systemName: "rectangle.split.2x2")
+            Label("Layouts", systemImage: "rectangle.split.2x2")
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .barCircle()
         .help("Layouts")
-        .accessibilityLabel("Layouts")
     }
 }
 
@@ -69,7 +53,6 @@ struct TileMenu<Source: WallSource>: View {
     let tile: Int
 
     var body: some View {
-        let _ = debugLog.notice("TileMenu \(tile) body")
         let me = WallState.entry(for: tile, in: source.state)
         let audio = model.audioItem(for: tile)
         let candidates = source.state?.candidates ?? []
@@ -102,23 +85,9 @@ struct TileMenu<Source: WallSource>: View {
                 Label("Swap", systemImage: "arrow.left.arrow.right")
             }
         } label: {
-            Image(systemName: "\(tile).circle.fill")
+            Label("Tile \(tile)", systemImage: "\(tile).circle.fill")
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .barCircle()
         .help(me.title)
         .accessibilityLabel("Tile \(tile), \(me.title)")
-    }
-}
-
-extension View {
-    /// The look of the bar's pull-downs: a glass circle with a purple label. On a menu, prominent
-    /// glass tints the label and leaves the glass clear.
-    func barCircle() -> some View {
-        buttonStyle(.glassProminent)
-            .buttonBorderShape(.circle)
-            .tint(.quadPurple)
-            .fixedSize()
     }
 }

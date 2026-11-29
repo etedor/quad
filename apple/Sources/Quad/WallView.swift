@@ -8,17 +8,14 @@ struct WallView: View {
     let tiles: [TileModel]
     @State private var feed = GlowFeed()
 
-    // the controls fade out after this long without pointer movement, as playback controls do
+    // the tile labels fade out after this long without pointer movement, as playback controls do
     private static let idleHide = 3.0
-    @State private var controlsVisible = true
+    @State private var labelsVisible = true
     @State private var hideTask: Task<Void, Never>?
     @State private var lastPointer: CGPoint?
-    @State private var barFrame = CGRect.zero
-    @State private var buttonsFrame = CGRect.zero
     @State private var menuOpen = false
 
     var body: some View {
-        let _ = debugLog.notice("WallView body")
         GeometryReader { geo in
             ZStack {
                 // the glow lies under all tiles, so no tile's light falls on another tile
@@ -29,7 +26,7 @@ struct WallView: View {
                             .overlay(alignment: .topLeading) {
                                 TileLabel(entry: WallState.entry(for: slot, in: client.state), heard: model.audible == slot)
                                     .padding()
-                                    .opacity(controlsVisible ? 1 : 0)
+                                    .opacity(labelsVisible ? 1 : 0)
                             }
                             .layoutValue(key: SlotKey.self, value: slot)
                     }
@@ -38,23 +35,12 @@ struct WallView: View {
             .onChange(of: geo.size, initial: true) { _, size in model.resize(to: size) }
         }
         .background(.black)
-        .overlay(alignment: .bottom) {
-            ControlBar(model: model, source: client)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("wall")) } action: { barFrame = $0 }
-                .padding(.bottom, 12)
-                .opacity(controlsVisible ? 1 : 0)
-                .allowsHitTesting(controlsVisible)
-        }
-        .coordinateSpace(.named("wall"))
-        // a menu open from the bar or the menu bar keeps the controls up until it closes
-        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { n in
-            let m = n.object as? NSMenu
-            debugLog.notice("menu begin \(m?.title ?? "?", privacy: .public) \(m.map { String(UInt(bitPattern: ObjectIdentifier($0).hashValue), radix: 16) } ?? "-", privacy: .public) items \(m?.items.count ?? -1)")
-            menuOpen = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { n in
-            let m = n.object as? NSMenu
-            debugLog.notice("menu end \(m?.title ?? "?", privacy: .public) \(m.map { String(UInt(bitPattern: ObjectIdentifier($0).hashValue), radix: 16) } ?? "-", privacy: .public)")
+        .toolbar { WallToolbar(model: model, source: client) }
+        // in full screen the toolbar shows when the pointer reaches the top edge
+        .windowToolbarFullScreenVisibility(.onHover)
+        // a menu open from the toolbar or the menu bar keeps the labels up until it closes
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in menuOpen = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
             menuOpen = false
             reveal()
         }
@@ -69,12 +55,7 @@ struct WallView: View {
         ) {} message: {
             Text(client.actionError ?? "")
         }
-        .ignoresSafeArea()
-        .background(WindowChrome(
-            controlsVisible: controlsVisible,
-            onPointer: { pointerMoved(to: $0) },
-            onButtonsFrame: { buttonsFrame = $0 }
-        ))
+        .background(WindowChrome(onPointer: { pointerMoved(to: $0) }))
         // every tile's slot and frame: a new layout can keep the same slots and the same size
         .onChange(of: model.placements.map { [Double($0.slot), $0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }, initial: true) { sync() }
         .onChange(of: model.audible, initial: true) { sync() }
@@ -103,38 +84,29 @@ struct WallView: View {
         guard let p else {
             lastPointer = nil
             hideTask?.cancel()
-            if !menuOpen { setControls(false) }
+            if !menuOpen { setLabels(false) }
             return
         }
         // a hover event also fires when opacity under the pointer changes; ignore it unless
-        // the pointer itself moved, so fading controls can't retrigger their own reveal
+        // the pointer itself moved, so fading labels can't retrigger their own reveal
         guard p != lastPointer else { return }
         lastPointer = p
         reveal()
     }
 
-    /// Whether the last known pointer position sits on the bar or the window buttons, with a
-    /// -8 tolerance.
-    private var overControls: Bool {
-        guard let p = lastPointer else { return false }
-        return [barFrame, buttonsFrame].contains { $0.insetBy(dx: -8, dy: -8).contains(p) }
-    }
-
-    /// Shows the controls and restarts the countdown to hiding them. An open menu or a pointer
-    /// on a control keeps them up.
+    /// Shows the tile labels and restarts the countdown to hiding them. An open menu keeps them up.
     private func reveal() {
-        setControls(true)
+        setLabels(true)
         hideTask?.cancel()
         hideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(Self.idleHide))
-            guard !Task.isCancelled, !overControls, !menuOpen else { return }
-            setControls(false)
+            guard !Task.isCancelled, !menuOpen else { return }
+            setLabels(false)
         }
     }
 
-    private func setControls(_ on: Bool) {
-        guard controlsVisible != on else { return }
-        debugLog.notice("setControls \(on) menuOpen \(menuOpen) overControls \(overControls)")
-        withAnimation(.easeOut(duration: on ? 0.15 : 0.4)) { controlsVisible = on }
+    private func setLabels(_ on: Bool) {
+        guard labelsVisible != on else { return }
+        withAnimation(.easeOut(duration: on ? 0.15 : 0.4)) { labelsVisible = on }
     }
 }
