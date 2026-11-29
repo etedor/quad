@@ -22,7 +22,8 @@ struct ControlBar: View {
         }
         .font(.system(size: 15))
         .padding(8)
-        .background(AppKitGlass())
+        .glassEffect(Glass.overVideo, in: .capsule)
+        .environment(\.colorScheme, .dark)
     }
 }
 

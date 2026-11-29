@@ -29,7 +29,9 @@ struct TileLabel: View {
         .truncationMode(.tail)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(AppKitGlass(radius: 12))
+        .glassEffect(Glass.overVideo, in: .rect(cornerRadius: 12))
+        // the dimmed clear glass is dark, so .primary and .secondary resolve to light text
+        .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .combine)
     }
 }
