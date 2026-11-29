@@ -38,6 +38,7 @@ struct PlaygroundWall: View {
     @State private var barFrame = CGRect.zero
     @State private var buttonsFrame = CGRect.zero
     @State private var menuOpen = false
+    @State private var topInset: CGFloat = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -49,6 +50,7 @@ struct PlaygroundWall: View {
                             // the mock wall is fixed, so swaps and places do nothing here
                             TileMenu(model: model, tile: tile, state: MockWall.state, swap: { _ in }, place: { _ in })
                                 .padding()
+                                .padding(.top, touchesTop(tile) ? topInset : 0)
                                 .opacity(controlsVisible ? 1 : 0)
                                 .allowsHitTesting(controlsVisible)
                         }
@@ -80,8 +82,13 @@ struct PlaygroundWall: View {
         .background(WindowChrome(
             controlsVisible: controlsVisible,
             onPointer: { pointerMoved(to: $0) },
-            onButtonsFrame: { buttonsFrame = $0 }
+            onButtonsFrame: { buttonsFrame = $0 },
+            onTopInset: { topInset = $0 }
         ))
+    }
+
+    private func touchesTop(_ tile: Int) -> Bool {
+        (model.placements.first { $0.slot == tile }?.frame.minY ?? 1) < 0.5
     }
 
     private func pointerMoved(to p: CGPoint?) {

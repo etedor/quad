@@ -16,6 +16,7 @@ struct WallView: View {
     @State private var barFrame = CGRect.zero
     @State private var buttonsFrame = CGRect.zero
     @State private var menuOpen = false
+    @State private var topInset: CGFloat = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -31,6 +32,8 @@ struct WallView: View {
                                     swap: { client.swap(slot, $0) }, place: { client.place($0, in: slot) }
                                 )
                                 .padding()
+                                // a top-row label sits below the title-bar strip and its buttons
+                                .padding(.top, touchesTop(slot) ? topInset : 0)
                                 .opacity(controlsVisible ? 1 : 0)
                                 // a faded label opens no menu
                                 .allowsHitTesting(controlsVisible)
@@ -71,7 +74,8 @@ struct WallView: View {
         .background(WindowChrome(
             controlsVisible: controlsVisible,
             onPointer: { pointerMoved(to: $0) },
-            onButtonsFrame: { buttonsFrame = $0 }
+            onButtonsFrame: { buttonsFrame = $0 },
+            onTopInset: { topInset = $0 }
         ))
         // every tile's slot and frame: a new layout can keep the same slots and the same size
         .onChange(of: model.placements.map { [Double($0.slot), $0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }, initial: true) { sync() }
@@ -93,6 +97,10 @@ struct WallView: View {
         feed.size = model.size
         feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame) }
         feed.view?.relayout()
+    }
+
+    private func touchesTop(_ slot: Int) -> Bool {
+        (model.placements.first { $0.slot == slot }?.frame.minY ?? 1) < 0.5
     }
 
     /// Routes a pointer position from `WindowChrome`'s tracking area (the one source that

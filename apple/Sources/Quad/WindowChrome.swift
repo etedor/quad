@@ -9,11 +9,14 @@ struct WindowChrome: NSViewRepresentable {
     // tracking area also covers an inactive window
     var onPointer: ((CGPoint?) -> Void)?
     var onButtonsFrame: ((CGRect) -> Void)?
+    /// The title-bar strip's height over the content, in points; 0 when the window has none.
+    var onTopInset: ((CGFloat) -> Void)? = nil
 
     func makeNSView(context _: Context) -> ChromeView {
         let view = ChromeView()
         view.onPointer = onPointer
         view.onButtonsFrame = onButtonsFrame
+        view.onTopInset = onTopInset
         return view
     }
 
@@ -21,6 +24,7 @@ struct WindowChrome: NSViewRepresentable {
         view.setButtons(visible: controlsVisible)
         view.onPointer = onPointer
         view.onButtonsFrame = onButtonsFrame
+        view.onTopInset = onTopInset
     }
 }
 
@@ -28,6 +32,8 @@ final class ChromeView: NSView {
     private var configured = false
     var onPointer: ((CGPoint?) -> Void)?
     var onButtonsFrame: ((CGRect) -> Void)?
+    var onTopInset: ((CGFloat) -> Void)?
+    private var topInset: CGFloat?
     private var pointerArea: NSTrackingArea?
     // pointer events that happened before the last menu closed; see `menuEnded`
     private var staleBefore: TimeInterval = 0
@@ -70,6 +76,7 @@ final class ChromeView: NSView {
     override func layout() {
         super.layout()
         reportButtonsFrame()
+        reportTopInset()
     }
 
     override func mouseMoved(with event: NSEvent) { reportPointer(event) }
@@ -103,6 +110,17 @@ final class ChromeView: NSView {
         let inWindow = buttons.convert(buttons.bounds, to: nil)
         let inChrome = convert(inWindow, from: nil)
         onButtonsFrame?(CGRect(x: inChrome.minX, y: bounds.height - inChrome.maxY, width: inChrome.width, height: inChrome.height))
+    }
+
+    // the content runs under the hidden title bar; contentLayoutRect is the part it doesn't cover,
+    // and in full screen, with the title bar away, it is the whole content
+    private func reportTopInset() {
+        guard let window, let content = window.contentView else { return }
+        let inset = max(0, content.bounds.maxY - window.contentLayoutRect.maxY)
+        guard inset != topInset else { return }
+        topInset = inset
+        // layout runs inside SwiftUI's own pass, so the state change waits for the next turn
+        DispatchQueue.main.async { [onTopInset] in onTopInset?(inset) }
     }
 
     func setButtons(visible: Bool) {
