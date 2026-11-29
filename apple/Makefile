@@ -31,20 +31,23 @@ playground:
 # the Apple TV app: XcodeGen writes Quad.xcodeproj from project.yml, and xcodebuild signs with
 # the team in QUAD_TEAM (automatic signing; a free Apple ID's personal team works)
 TV_APP := .build/tv/Build/Products/Release-appletvos/Quad.app
-TV_DEVICE ?= Office
+# the Apple TV named Office; xcodebuild and devicectl find a network-paired TV reliably by UDID
+TV_ID ?= 06706d2ef8375b2a528280cc2a8ab5e719e1b3ea
 
 tv-project:
 	nix run nixpkgs#xcodegen -- generate --spec project.yml
 
 tv: tv-project
 	@test -n "$(QUAD_TEAM)" || { echo 'set QUAD_TEAM to the signing team ID'; exit 1; }
-	xcodebuild -project Quad.xcodeproj -scheme QuadTV -destination 'generic/platform=tvOS' \
-		-configuration Release -derivedDataPath .build/tv -allowProvisioningUpdates \
+	# the device destination lets a free team register the TV and get its 7-day profile
+	xcodebuild -project Quad.xcodeproj -scheme QuadTV -destination 'platform=tvOS,id=$(TV_ID)' \
+		-configuration Release -derivedDataPath .build/tv \
+		-allowProvisioningUpdates -allowProvisioningDeviceRegistration \
 		QUAD_TEAM=$(QUAD_TEAM) build
 
 tv-install: tv
-	xcrun devicectl device install app --device $(TV_DEVICE) $(TV_APP)
-	xcrun devicectl device process launch --device $(TV_DEVICE) net.et42.quad
+	xcrun devicectl device install app --device $(TV_ID) $(TV_APP)
+	xcrun devicectl device process launch --device $(TV_ID) net.et42.quad
 
 sweep:
 	swift build -c release --product zones-sweep
