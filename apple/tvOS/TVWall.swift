@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import QuadCore
 import SwiftUI
 
@@ -277,27 +278,21 @@ struct TVTileLabel: View {
     }
 }
 
-/// The player's own layer, which hands frames to the display hardware.
-struct VideoView: UIViewRepresentable {
+/// A tile's video in AVKit's own player view controller, with no controls, so the remote's
+/// presses go to the wall rather than to a transport bar. SwiftUI's VideoPlayer shows controls.
+struct VideoView: UIViewControllerRepresentable {
     let player: AVPlayer
 
-    func makeUIView(context _: Context) -> PlayerUIView { PlayerUIView(player: player) }
-    func updateUIView(_ view: PlayerUIView, context _: Context) {
-        if view.playerLayer.player !== player { view.playerLayer.player = player }
-    }
-}
-
-final class PlayerUIView: UIView {
-    override static var layerClass: AnyClass { AVPlayerLayer.self }
-    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-
-    init(player: AVPlayer) {
-        super.init(frame: .zero)
-        playerLayer.player = player
-        playerLayer.videoGravity = .resizeAspect
-        backgroundColor = .black
+    func makeUIViewController(context _: Context) -> AVPlayerViewController {
+        let vc = AVPlayerViewController()
+        vc.player = player
+        vc.showsPlaybackControls = false
+        vc.videoGravity = .resizeAspect
+        vc.view.isUserInteractionEnabled = false
+        return vc
     }
 
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) { fatalError() }
+    func updateUIViewController(_ vc: AVPlayerViewController, context _: Context) {
+        if vc.player !== player { vc.player = player }
+    }
 }
