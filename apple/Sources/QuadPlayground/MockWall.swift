@@ -4,16 +4,19 @@ import QuadCore
 import SwiftUI
 
 /// A wall state that actions change locally, as the server would: no network, no video.
+@MainActor
 @Observable
-final class MockWall {
-    private(set) var state: WallState
+final class MockWall: WallSource {
+    private var current: WallState
+
+    var state: WallState? { current }
 
     init() {
-        state = try! WallState.decode(Data(Self.start.utf8))
+        current = try! WallState.decode(Data(Self.start.utf8))
     }
 
     func send(_ action: WallState.Action) {
-        state.apply(action)
+        current.apply(action)
     }
 
     /// Each stream keeps its color, so a swap or a place shows on the tiles.

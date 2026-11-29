@@ -6,7 +6,7 @@ import os
 /// slot plays; tile N always plays slot N.
 @MainActor
 @Observable
-public final class WallClient {
+public final class WallClient: WallSource {
     /// The newest state from the server, or nil before the first event.
     public private(set) var state: WallState?
     /// The text of the last failed action, for an alert; the alert clears it.
@@ -69,7 +69,8 @@ public final class WallClient {
 
     private struct Failure: Decodable { let error: String }
 
-    private func send(_ action: WallState.Action) {
+    /// Posts `action` to `/api/actions`; a failure sets `actionError`.
+    public func send(_ action: WallState.Action) {
         var req = URLRequest(url: root.appending(path: "api/actions"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")

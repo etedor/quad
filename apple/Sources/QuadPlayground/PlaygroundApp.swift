@@ -1,8 +1,8 @@
 import QuadCore
 import SwiftUI
 
-/// A mockup of the next control design: the tile menus in the control bar and a passive label on
-/// each tile. It runs on local state, so the owner can try it without touching the live wall.
+/// Quad's controls on local state: the same bar and tile labels, with a mock wall in place of the
+/// server, so a design change can be tried without touching the live wall.
 @main
 struct PlaygroundApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
@@ -47,7 +47,7 @@ struct PlaygroundWall: View {
                 ForEach(model.placements.map(\.slot), id: \.self) { tile in
                     let e = WallState.entry(for: tile, in: wall.state)
                     Rectangle()
-                        .fill(MockWall.color(for: wall.state.slots[WallState.apiSlot(tile: tile)].channel).gradient)
+                        .fill(MockWall.color(for: wall.state?.slots[WallState.apiSlot(tile: tile)].channel).gradient)
                         .overlay(alignment: .topLeading) {
                             TileLabel(entry: e, heard: model.audible == tile)
                                 .padding()
@@ -60,7 +60,7 @@ struct PlaygroundWall: View {
         }
         .background(.black)
         .overlay(alignment: .bottom) {
-            PlaygroundBar(model: model, wall: wall)
+            ControlBar(model: model, source: wall)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("wall")) } action: { barFrame = $0 }
                 .padding(.bottom, 12)
                 .opacity(controlsVisible ? 1 : 0)
@@ -115,39 +115,5 @@ struct PlaygroundWall: View {
     private func setControls(_ on: Bool) {
         guard controlsVisible != on else { return }
         withAnimation(.easeOut(duration: on ? 0.15 : 0.4)) { controlsVisible = on }
-    }
-}
-
-/// A tile's passive label: its number and streamer, a speaker mark on the tile heard, and the
-/// category on a second line under the name. Each line truncates at the tile's edge, which the
-/// overlay's proposal sets; the label takes no clicks.
-struct TileLabel: View {
-    let entry: WallState.SwapEntry
-    let heard: Bool
-
-    var body: some View {
-        // the circle centres on the whole text block: both lines, or the name alone
-        HStack(alignment: .center, spacing: 6) {
-            Image(systemName: "\(entry.tile).circle.fill")
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(entry.title).fontWeight(.semibold)
-                    if heard {
-                        Image(systemName: "speaker.wave.2.fill")
-                            .accessibilityLabel("Heard")
-                    }
-                }
-                if let sub = entry.subtitle {
-                    Text(sub).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .glassEffect(.regular, in: .rect(cornerRadius: 12))
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .combine)
     }
 }
