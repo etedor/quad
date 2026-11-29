@@ -7,6 +7,7 @@ SwiftUI app for macOS 26 (`Quad.app`), with a platform-neutral core for future t
 - `Sources/QuadCore/`: `WallModel` (audio, layout choice), `WallState` (API payload, candidates, tile↔slot mapping, action bodies), `WallClient` (live events and actions), `TileModel` (one AVPlayer per slot), `GlowRenderer` (Metal glow). No AppKit or UIKit imports.
 - `Sources/Quad/`: the SwiftUI app, views and macOS-only parts.
 - `Sources/Zones/`: the layout engine. `zones-sweep` checks its rules.
+- `tvOS/`: the tvOS app (Apple TV); `project.yml` generates its Xcode project with XcodeGen (the .xcodeproj is not in git).
 - `bench/`: the memory and CPU benchmark.
 
 ## Build and test
@@ -17,6 +18,7 @@ make app                                   # build/Quad.app
 swift test --filter QuadCoreTests      # unit tests
 make sweep                                 # layout engine invariants
 make playground                            # build/QuadPlayground.app: the bar and labels on mock state
+make tv-install QUAD_TEAM=8VL6X88U37       # tvOS: XcodeGen project, sign, install and launch on the Apple TV (TV_ID); free team, 7-day profile
 make bench                                 # memory/CPU benchmark; launches the app
 ```
 
