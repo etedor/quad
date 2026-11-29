@@ -57,7 +57,8 @@ struct WallView: View {
             case .ended: pointerMoved(to: nil)
             }
         }
-        // a menu open from the bar or the menu bar keeps the controls up until it closes
+        // a menu open from the bar or the menu bar keeps the controls up until it closes; hover ends
+        // when the pointer enters a menu, and SwiftUI has no API that says a menu is open
         .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in menuOpen = true }
         .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
             menuOpen = false
