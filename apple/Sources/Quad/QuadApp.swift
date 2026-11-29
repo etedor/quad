@@ -28,9 +28,4 @@ struct QuadApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { true }
-
-    // temporary: does a fixed dark look stop the menus' glass from flipping over video?
-    func applicationDidFinishLaunching(_: Notification) {
-        NSApp.appearance = NSAppearance(named: .darkAqua)
-    }
 }
