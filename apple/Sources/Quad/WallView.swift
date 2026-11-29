@@ -26,9 +26,14 @@ struct WallView: View {
                     ForEach(model.placements.map(\.slot), id: \.self) { slot in
                         PlayerLayerView(player: tiles[slot - 1].player)
                             .overlay(alignment: .topLeading) {
-                                TileLabel(entry: WallState.entry(for: slot, in: client.state), heard: model.audible == slot)
-                                    .padding()
-                                    .opacity(controlsVisible ? 1 : 0)
+                                TileMenu(
+                                    model: model, tile: slot, state: client.state,
+                                    swap: { client.swap(slot, $0) }, place: { client.place($0, in: slot) }
+                                )
+                                .padding()
+                                .opacity(controlsVisible ? 1 : 0)
+                                // a faded label opens no menu
+                                .allowsHitTesting(controlsVisible)
                             }
                             .layoutValue(key: SlotKey.self, value: slot)
                     }
