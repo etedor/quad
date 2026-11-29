@@ -269,16 +269,19 @@ public final class EdgeGlowRenderer {
         float past = max(max(-t, t - e.length), 0.0);
         float w = exp(-(d * d + past * past) / (2 * e.sigma * e.sigma));
         float2 tileSize = e.tile.zw - e.tile.xy;
+        // the stretch of the side a point takes its colour from widens with its distance, as light
+        // spreads: carried straight out, the side's detail streaked the strip
+        float spread = 2 + 0.6 * d;
         float3 sum = 0;
         for (int i = 0; i < 4; i++) {
-            for (int j = 0; j < 3; j++) {
-                float along = clamp(t + (j - 1) * 0.5, 0.0, e.length);
+            for (int j = -3; j <= 3; j++) {
+                float along = clamp(t + j / 3.0 * spread, 0.0, e.length);
                 float2 pt = e.origin + e.along * along - e.normal * ((i + 0.5) / 4 * e.depth);
                 float2 uv = float2((pt.x - e.tile.x) / tileSize.x, 1 - (pt.y - e.tile.y) / tileSize.y);
                 sum += toLinear(saturate(rgb(y, c, s, uv)));
             }
         }
-        float3 lab = toOklab(sum / 12);
+        float3 lab = toOklab(sum / 28);
         return { float4(lab * w, w), length(lab.yz) * w };
     }
     vertex VOut full(uint vid [[vertex_id]]) {
