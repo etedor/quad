@@ -2,9 +2,9 @@ import AVFoundation
 import QuadCore
 import SwiftUI
 
-/// The tiles in the chosen layout, video only, and a bar of Layouts, one menu per tile, Speaker
-/// and Server. Any remote input shows the bar and the tile labels; they fade after 3 s without
-/// input, unless a menu is open.
+/// The tiles in the chosen layout, each with its label as the button for its menu, and a bar of
+/// Layouts, Speaker and Server. Any remote input shows the bar and the labels; they fade after
+/// 3 s without input, unless a menu is open.
 struct TVWall: View {
     @Bindable var model: WallModel
     let client: WallClient
@@ -18,7 +18,7 @@ struct TVWall: View {
     private static let idleHide = 3.0
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
-    /// The bar item with focus: 0 Layouts, 1-4 the tiles, 5 Speaker, 6 Server.
+    /// The control with focus: 0 Layouts, 1-4 the tile labels, 5 Speaker, 6 Server.
     @FocusState private var barItem: Int?
     @State private var lastBarItem = 1
     // while the bar is hidden the wall itself holds focus, so a click or swipe reaches it
@@ -31,11 +31,15 @@ struct TVWall: View {
                 TVGlowView(feed: feed)
                 ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
                     ForEach(model.placements.map(\.slot), id: \.self) { n in
-                        TVTile(
-                            player: tiles[n - 1].player, entry: WallState.entry(for: n, in: client.state),
-                            heard: model.audible == n, labelShown: controlsVisible
-                        )
-                        .layoutValue(key: SlotKey.self, value: n)
+                        VideoView(player: tiles[n - 1].player)
+                            .overlay(alignment: .topLeading) {
+                                tileMenu(n)
+                                    .focused($barItem, equals: n)
+                                    .padding(24)
+                                    .opacity(controlsVisible ? 1 : 0)
+                                    .disabled(!controlsVisible)
+                            }
+                            .layoutValue(key: SlotKey.self, value: n)
                     }
                 }
             }
@@ -119,9 +123,6 @@ struct TVWall: View {
             // a new identity for each list of layouts rebuilds it
             .id(model.layouts.map(\.sig))
             .focused($barItem, equals: 0)
-            ForEach(WallModel.slots, id: \.self) { n in
-                tileMenu(n).focused($barItem, equals: n)
-            }
             let mute = model.muteItem
             Button { model.toggleMute() } label: {
                 Label { Text(mute.title) } icon: { SpeakerSymbol(symbol: mute.symbol) }
@@ -150,8 +151,10 @@ struct TVWall: View {
                 }
             }
         } label: {
-            Label("Tile \(n)", systemImage: "\(n).circle.fill")
+            TVTileLabel(entry: me, heard: model.audible == n)
         }
+        // the label lifts on focus as a plain button does; the tile itself stays still
+        .buttonStyle(.plain)
     }
 
     /// The bar's one place in every layout: centred in the empty strip under the tiles of
@@ -196,25 +199,6 @@ struct TVWall: View {
     private func setControls(_ on: Bool) {
         guard controlsVisible != on else { return }
         withAnimation(.easeOut(duration: on ? 0.15 : 0.4)) { controlsVisible = on }
-    }
-}
-
-/// One tile: its video and its label.
-struct TVTile: View {
-    let player: AVPlayer
-    let entry: WallState.SwapEntry
-    let heard: Bool
-    let labelShown: Bool
-
-    var body: some View {
-        VideoView(player: player)
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .topLeading) {
-                TVTileLabel(entry: entry, heard: heard)
-                    .padding(24)
-                    .opacity(labelShown ? 1 : 0)
-            }
     }
 }
 
