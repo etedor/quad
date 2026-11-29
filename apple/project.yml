@@ -45,4 +45,23 @@ targets:
         PRODUCT_NAME: Quad
         PRODUCT_BUNDLE_IDENTIFIER: net.et42.quad
         INFOPLIST_FILE: tvOS/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "3"
+  QuadTVUITests:
+    type: bundle.ui-testing
+    platform: tvOS
+    sources: [tvOSUITests]
+    dependencies:
+      - target: QuadTV
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.et42.quad.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: QuadTV
+schemes:
+  QuadTV:
+    build:
+      targets:
+        QuadTV: all
+    test:
+      targets: [QuadTVUITests]

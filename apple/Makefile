@@ -3,7 +3,7 @@ CONFIG ?= release
 PRODUCT ?= Quad
 APP := build/Quad.app
 
-.PHONY: app run playground tv-project tv tv-install sweep bench bench-accept clean
+.PHONY: app run playground tv-project tv tv-install tv-test sweep bench bench-accept clean
 
 # an ad hoc signature is enough for a build that never leaves this Mac
 app:
@@ -48,6 +48,13 @@ tv: tv-project
 tv-install: tv
 	xcrun devicectl device install app --device $(TV_ID) $(TV_APP)
 	xcrun devicectl device process launch --device $(TV_ID) net.et42.quad
+
+# the tvOS UI tests swipe with the Siri Remote in the simulator: focus between labels and bar
+TV_SIM ?= Apple TV 4K (4th generation)
+tv-test: tv-project
+	xcodebuild test -project Quad.xcodeproj -scheme QuadTV \
+		-destination 'platform=tvOS Simulator,name=$(TV_SIM)' -derivedDataPath .build/tvsim \
+		CODE_SIGNING_ALLOWED=NO
 
 sweep:
 	swift build -c release --product zones-sweep
