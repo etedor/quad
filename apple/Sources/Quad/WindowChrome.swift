@@ -1,26 +1,33 @@
 import SwiftUI
 
-/// The window itself, for what SwiftUI doesn't reach: a black background, a fixed size for the
-/// benchmark, and the pointer over the wall.
+/// The window itself, for what SwiftUI doesn't reach: a black background behind the title bar,
+/// a fixed size for the benchmark, and the close, minimize and zoom buttons, which fade with the
+/// controls as QuickTime's do.
 struct WindowChrome: NSViewRepresentable {
+    var controlsVisible: Bool
     // SwiftUI's hover tracking reports only while the window is key, so an always-active
     // tracking area also covers an inactive window
     var onPointer: ((CGPoint?) -> Void)?
+    var onButtonsFrame: ((CGRect) -> Void)?
 
     func makeNSView(context _: Context) -> ChromeView {
         let view = ChromeView()
         view.onPointer = onPointer
+        view.onButtonsFrame = onButtonsFrame
         return view
     }
 
     func updateNSView(_ view: ChromeView, context _: Context) {
+        view.setButtons(visible: controlsVisible)
         view.onPointer = onPointer
+        view.onButtonsFrame = onButtonsFrame
     }
 }
 
 final class ChromeView: NSView {
     private var configured = false
     var onPointer: ((CGPoint?) -> Void)?
+    var onButtonsFrame: ((CGRect) -> Void)?
     private var pointerArea: NSTrackingArea?
     // pointer events that happened before the last menu closed; see `menuEnded`
     private var staleBefore: TimeInterval = 0
@@ -60,6 +67,11 @@ final class ChromeView: NSView {
         pointerArea = area
     }
 
+    override func layout() {
+        super.layout()
+        reportButtonsFrame()
+    }
+
     override func mouseMoved(with event: NSEvent) { reportPointer(event) }
     override func mouseEntered(with event: NSEvent) { reportPointer(event) }
     override func mouseExited(with event: NSEvent) {
@@ -75,13 +87,35 @@ final class ChromeView: NSView {
 
     /// An open menu holds back this view's tracking events, then delivers them all at once when
     /// it closes: every crossing between the menu and the window arrives as an exit and an enter
-    /// in the same instant, and the tile labels blink. Those events are dropped, and the pointer's
+    /// in the same instant, and the controls blink. Those events are dropped, and the pointer's
     /// place now is reported in their stead.
     private func menuEnded() {
         staleBefore = ProcessInfo.processInfo.systemUptime
         guard let window else { return }
         let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         onPointer?(bounds.contains(p) ? CGPoint(x: p.x, y: bounds.height - p.y) : nil)
+    }
+
+    // the buttons' container stays anchored to the top-left corner across a resize, so its
+    // frame in top-left (wall) points is stable even though the window uses bottom-left origin
+    private func reportButtonsFrame() {
+        guard let buttons = window?.standardWindowButton(.closeButton)?.superview else { return }
+        let inWindow = buttons.convert(buttons.bounds, to: nil)
+        let inChrome = convert(inWindow, from: nil)
+        onButtonsFrame?(CGRect(x: inChrome.minX, y: bounds.height - inChrome.maxY, width: inChrome.width, height: inChrome.height))
+    }
+
+    func setButtons(visible: Bool) {
+        guard let buttons = window?.standardWindowButton(.closeButton)?.superview,
+              (buttons.alphaValue > 0.5) != visible else { return }
+        if visible { buttons.isHidden = false }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = visible ? 0.15 : 0.4
+            buttons.animator().alphaValue = visible ? 1 : 0
+        }, completionHandler: {
+            // faded buttons mustn't keep taking clicks
+            if !visible, buttons.alphaValue == 0 { buttons.isHidden = true }
+        })
     }
 
     override func hitTest(_: NSPoint) -> NSView? { nil }

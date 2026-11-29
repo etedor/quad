@@ -19,6 +19,7 @@ struct QuadApp: App {
         Window("Quad", id: "wall") {
             WallView(model: model, client: client, tiles: tiles)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 720)
         .restorationBehavior(.disabled)
         .commands { QuadCommands(model: model, client: client) }
