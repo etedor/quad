@@ -8,9 +8,14 @@ APP := build/Quad.app
 # an ad hoc signature is enough for a build that never leaves this Mac
 app:
 	swift build -c $(CONFIG) --product $(PRODUCT)
-	mkdir -p $(APP)/Contents/MacOS
+	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp Info.plist $(APP)/Contents/Info.plist
 	cp .build/$(CONFIG)/$(PRODUCT) $(APP)/Contents/MacOS/Quad
+	# the Liquid Glass icon: Assets.car for macOS 26, AppIcon.icns for older readers
+	xcrun actool Resources/AppIcon.icon --compile $(APP)/Contents/Resources \
+		--platform macosx --minimum-deployment-target 26.0 --target-device mac \
+		--app-icon AppIcon --output-partial-info-plist .build/AppIcon-partial.plist \
+		--output-format human-readable-text --errors --warnings
 	codesign --force --sign - $(APP)
 
 run: app

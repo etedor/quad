@@ -4,6 +4,10 @@
 <dict>
 	<key>CFBundleExecutable</key>
 	<string>Quad</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>net.et42.quad</string>
 	<key>CFBundleName</key>
@@ -18,6 +22,12 @@
 	<string>26.0</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_quad._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Quad looks for Quad servers on this network.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>
