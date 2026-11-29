@@ -21,12 +21,20 @@ struct TVWall: View {
     /// The control with focus: 0 Layouts, 1-4 the tile labels, 5 Speaker, 6 Server.
     @FocusState private var barItem: Int?
     @State private var lastBarItem = 1
+    @State private var lastLabel = 1
     // while the bar is hidden the wall itself holds focus, so a click or swipe reaches it
     @FocusState private var wallFocused: Bool
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
+                // while the controls hide, this layer holds focus so a click wakes them. It is a
+                // sibling of the tiles: a focusable view's children can't take focus, so on the
+                // wall itself it kept the labels from ever getting focus
+                Color.clear
+                    .focusable(!controlsVisible)
+                    .focused($wallFocused)
+                    .onTapGesture { reveal() }
                 // the glow lies under all tiles, so no tile's light falls on another tile
                 TVGlowView(feed: feed)
                 ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
@@ -35,6 +43,7 @@ struct TVWall: View {
                             .overlay(alignment: .topLeading) {
                                 tileMenu(n)
                                     .focused($barItem, equals: n)
+                                    .accessibilityIdentifier("label-\(n)")
                                     .padding(24)
                                     .opacity(controlsVisible ? 1 : 0)
                                     .disabled(!controlsVisible)
@@ -42,6 +51,18 @@ struct TVWall: View {
                             .layoutValue(key: SlotKey.self, value: n)
                     }
                 }
+                // a swipe up from the bar enters the labels even when none sits straight above it
+                .focusSection()
+                // the bar shares the tiles' container, so the focus engine weighs labels and bar
+                // together; as an overlay of the wall it found no route between them
+                bar
+                    // the bar's focus section spans the screen's width, so a swipe down from a
+                    // label anywhere in the row above, not only one over the bar, enters it
+                    .frame(maxWidth: .infinity)
+                    .focusSection()
+                    .position(x: geo.size.width / 2, y: barCentre(height: geo.size.height))
+                    .opacity(controlsVisible ? 1 : 0)
+                    .disabled(!controlsVisible)
             }
             .onChange(of: geo.size, initial: true) { _, size in
                 model.resize(to: size)
@@ -53,25 +74,27 @@ struct TVWall: View {
         }
         .background(.black)
         .ignoresSafeArea()
-        .focusable(!controlsVisible)
-        .focused($wallFocused)
-        .onTapGesture { reveal() }
-        .overlay {
-            GeometryReader { g in
-                bar
-                    .position(x: g.size.width / 2, y: barCentre(height: g.size.height))
-                    .opacity(controlsVisible ? 1 : 0)
-                    .disabled(!controlsVisible)
-            }
-            .ignoresSafeArea()
-        }
         .onPlayPauseCommand {
             model.toggleMute()
             reveal()
         }
-        .onMoveCommand { _ in reveal() }
+        .onMoveCommand { d in
+            reveal()
+            // the labels' focus section spans the whole screen, bar included, so it can't pull
+            // focus up from the bar when no label sits straight above the focused button; if
+            // the engine leaves focus on the bar, it goes to the last label
+            if d == .up, let from = barItem, !(1...4).contains(from) {
+                DispatchQueue.main.async {
+                    if barItem == from { barItem = lastLabel }
+                }
+            }
+        }
+        // Menu steps back: from a label to the bar, from the bar to hiding the controls; with
+        // the controls hidden, nil leaves it to the system, which goes to the Home screen
+        .onExitCommand(perform: controlsVisible ? stepBack : nil)
         .onChange(of: barItem) { _, item in
             if let item { lastBarItem = item }
+            if let item, (1...4).contains(item) { lastLabel = item }
             // only a move within the shown bar is the viewer's; focus that the system settles on
             // while the bar hides isn't
             if controlsVisible { reveal() }
@@ -123,13 +146,16 @@ struct TVWall: View {
             // a new identity for each list of layouts rebuilds it
             .id(model.layouts.map(\.sig))
             .focused($barItem, equals: 0)
+            .accessibilityIdentifier("layouts")
             let mute = model.muteItem
             Button { model.toggleMute() } label: {
                 Label { Text(mute.title) } icon: { SpeakerSymbol(symbol: mute.symbol) }
             }
             .focused($barItem, equals: 5)
+            .accessibilityIdentifier("speaker")
             Button { settingsShown = true } label: { Label("Server", systemImage: "server.rack") }
                 .focused($barItem, equals: 6)
+                .accessibilityIdentifier("server")
         }
         .labelStyle(.iconOnly)
     }
@@ -153,8 +179,8 @@ struct TVWall: View {
         } label: {
             TVTileLabel(entry: me, heard: model.audible == n)
         }
-        // the label lifts on focus as a plain button does; the tile itself stays still
-        .buttonStyle(.plain)
+        // borderless: focus lifts and brightens the label alone, with no platter or outline
+        .buttonStyle(.borderless)
     }
 
     /// The bar's one place in every layout: centred in the empty strip under the tiles of
@@ -177,6 +203,17 @@ struct TVWall: View {
         feed.size = model.size
         feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame) }
         feed.view?.relayout()
+    }
+
+    private func stepBack() {
+        if let item = barItem, (1...4).contains(item) {
+            barItem = 0
+            reveal()
+        } else {
+            hideTask?.cancel()
+            setControls(false)
+            DispatchQueue.main.async { wallFocused = true }
+        }
     }
 
     /// Shows the bar and labels, gives the bar focus, and restarts the countdown to hiding them.
@@ -206,6 +243,7 @@ struct TVWall: View {
 struct TVTileLabel: View {
     let entry: WallState.SwapEntry
     let heard: Bool
+    @Environment(\.isFocused) private var focused
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -224,7 +262,12 @@ struct TVTileLabel: View {
         .lineLimit(1)
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
-        .background(.regularMaterial, in: .rect(cornerRadius: 16))
+        // focused, the label turns to the system's light material and grows, so it reads from
+        // across the room without an outline
+        .background(focused ? AnyShapeStyle(.thickMaterial) : AnyShapeStyle(.regularMaterial), in: .rect(cornerRadius: 16))
+        .environment(\.colorScheme, focused ? .light : .dark)
+        .scaleEffect(focused ? 1.12 : 1, anchor: .topLeading)
+        .animation(.easeOut(duration: 0.15), value: focused)
         .accessibilityElement(children: .combine)
     }
 }
