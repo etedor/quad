@@ -41,7 +41,9 @@ The body is one JSON object:
 | Action | Body | Result |
 |---|---|---|
 | swap | `{"action": "swap", "a": 0, "b": 2}` | slots `a` and `b` change places |
-| place | `{"action": "place", "channel": "shroud", "slot": 1}` | the channel plays in the slot, and the server pins it there |
+| place | `{"action": "place", "channel": "shroud", "slot": 1}` | the channel plays in the slot, and the server locks it there |
+| lock | `{"action": "lock", "slot": 1, "soft": false}` | the slot keeps its channel; `soft: false` is a hard lock |
+| unpin | `{"action": "unpin", "slot": 1}` | the slot's lock ends; the slot follows the normal rules again |
 
 If the action succeeds, the status is 200 and the body is the new state. If the action is not valid, the status is 400 and the body is `{"error": "<text>"}`. Show the error text to the user.
 
@@ -65,6 +67,9 @@ If the action succeeds, the status is 200 and the body is the new state. If the 
 | `channel` | string or null | the channel key; null when the slot is empty |
 | `display_name` | string or null | the streamer name to show |
 | `category` | string or null | the game or category |
+| `hold` | string or null | `hard` or `soft` when the slot is locked; null when it is not |
+
+Clients call a slot with a `hold` "locked". A swap and a place lock their slots.
 
 ### Channel
 

@@ -4,7 +4,7 @@
   "quadstream": "ok",
   "slots": [
     {"slot": 0, "channel": "alpha", "display_name": "Alpha", "title": "Ranked", "category": "Valorant", "viewers": 1200, "started_at": 1795890000, "pinned": false, "reserved_for": null, "hold": null, "still": "/api/slots/0/still.jpg?c=alpha"},
-    {"slot": 1, "channel": "bravo", "display_name": "Bravo", "title": "Finals", "category": null, "viewers": 800, "started_at": 1795891000, "pinned": true, "reserved_for": null, "hold": null, "still": "/api/slots/1/still.jpg?c=bravo"},
+    {"slot": 1, "channel": "bravo", "display_name": "Bravo", "title": "Finals", "category": null, "viewers": 800, "started_at": 1795891000, "pinned": true, "reserved_for": null, "hold": "hard", "still": "/api/slots/1/still.jpg?c=bravo"},
     {"slot": 2, "channel": null, "display_name": null, "title": null, "category": null, "viewers": null, "started_at": null, "pinned": false, "reserved_for": null, "hold": null, "still": null},
     {"slot": 3, "channel": "charlie", "display_name": "Charlie", "title": "Day 2", "category": "Counter-Strike", "viewers": 50000, "started_at": 1795880000, "pinned": false, "reserved_for": null, "hold": null, "still": "/api/slots/3/still.jpg?c=charlie"}
   ],
