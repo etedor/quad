@@ -321,6 +321,16 @@ class TestNativeAccess:
         assert resp.status == 403
         assert "page token" in (await resp.json())["error"]
 
+    @pytest.mark.parametrize(
+        "body", [{"action": "lock", "slot": 0, "soft": False}, {"action": "unpin", "slot": 0}]
+    )
+    async def test_a_native_client_locks_and_unpins_without_a_token(
+        self, client: TestClient, dashboard: FakeDashboard, body: dict[str, Any]
+    ) -> None:
+        resp = await client.post("/api/actions", json=body)
+        assert resp.status == 200
+        assert dashboard.calls[-1][0] == body["action"]
+
     @pytest.mark.parametrize("method, path, body", NATIVE)
     async def test_a_native_client_still_gets_the_host_check(
         self, client: TestClient, method: str, path: str, body: dict[str, Any] | None
@@ -348,6 +358,7 @@ SLOT_FIELDS: dict[str, tuple[type, ...]] = {
     "channel": (str, type(None)),
     "display_name": (str, type(None)),
     "category": (str, type(None)),
+    "hold": (str, type(None)),
 }
 CHANNEL_FIELDS: dict[str, tuple[type, ...]] = {
     "channel": (str,),

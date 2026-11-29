@@ -485,15 +485,15 @@
       const who = s?.display_name || s?.channel || 'empty';
       // while a pick waits, a click places it rather than toggling sound
       button.setAttribute('aria-label', picked !== null ? `Place in slot ${i + 1}`
-        : `Slot ${i + 1}: ${who}${s?.pinned ? ', pinned' : ''}`);
+        : `Slot ${i + 1}: ${who}${s?.pinned ? ', locked' : ''}`);
       button.setAttribute('aria-pressed', String(loud));
     });
   }
 
   const LOCKS = {
-    hard: ['lock', name => `Pinned, ${name}`],
-    soft: ['lock-open', name => `Pinned softly, ${name}`],
-    auto: ['lock-open', name => `Pin ${name}`],
+    hard: ['lock', name => `Locked, ${name}`],
+    soft: ['lock-open', name => `Locked softly, ${name}`],
+    auto: ['lock-open', name => `Lock ${name}`],
   };
   function markLock(button, s) {
     button.hidden = !s?.channel;
