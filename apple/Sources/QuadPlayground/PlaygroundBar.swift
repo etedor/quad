@@ -1,49 +1,15 @@
 import QuadCore
 import SwiftUI
 
-enum BarRow { case layouts }
-
-/// The proposed control bar: Layouts, one pull-down per tile, then Speaker. Layouts and Close
-/// work as in the live app's bar.
+/// The proposed control bar: a Layouts pull-down, one pull-down per tile, then Speaker.
 struct PlaygroundBar: View {
     @Bindable var model: WallModel
     let wall: MockWall
-    @Binding var row: BarRow?
-    @Namespace private var glass
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var closeWidth: CGFloat = 32
 
     var body: some View {
         GlassEffectContainer(spacing: 8) {
-            content
-                .padding(.horizontal, 14)
-                .frame(height: 40)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .glassEffectID("bar", in: glass)
-                .overlay(alignment: .leading) {
-                    if row != nil {
-                        Button { show(nil) } label: { Image(systemName: "xmark") }
-                            .buttonStyle(.glass)
-                            .buttonBorderShape(.circle)
-                            .controlSize(.extraLarge)
-                            .help("Close")
-                            .accessibilityLabel("Close")
-                            .glassEffectID("close", in: glass)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { closeWidth = $0 }
-                            .offset(x: -(closeWidth + 8))
-                    }
-                }
-        }
-    }
-
-    @ViewBuilder private var content: some View {
-        switch row {
-        case nil:
             HStack(spacing: 18) {
-                Button { show(.layouts) } label: { Image(systemName: "rectangle.split.2x2") }
-                    .buttonStyle(.borderless)
-                    .help("Layouts")
-                    .accessibilityLabel("Layouts")
+                LayoutsMenu(model: model)
                 HStack(spacing: 6) {
                     ForEach(WallModel.slots, id: \.self) { tile in
                         TileMenu(model: model, wall: wall, tile: tile)
@@ -56,27 +22,34 @@ struct PlaygroundBar: View {
                     .accessibilityLabel(mute.title)
             }
             .font(.system(size: 15))
-        case .layouts:
-            Picker("Layouts", selection: Binding(get: { model.index }, set: { model.choose(index: $0) })) {
-                ForEach(Array(model.layouts.enumerated()), id: \.offset) { i, l in
-                    Image(nsImage: LayoutThumbnail.image(l))
-                        .help(WallModel.title(l))
-                        .tag(i)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.large)
-            .fixedSize()
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .glassEffect(.regular.interactive(), in: .capsule)
         }
     }
+}
 
-    private func show(_ next: BarRow?) {
-        withAnimation(Self.rowAnimation(reduceMotion: reduceMotion)) { row = next }
-    }
+/// The layouts for this window, as View > Layouts lists them; the chosen one has a checkmark.
+struct LayoutsMenu: View {
+    @Bindable var model: WallModel
 
-    static func rowAnimation(reduceMotion: Bool) -> Animation {
-        reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3)
+    var body: some View {
+        Menu {
+            ForEach(Array(model.layouts.enumerated()), id: \.offset) { i, l in
+                Toggle(isOn: Binding(get: { model.index == i }, set: { if $0 { model.choose(index: i) } })) {
+                    Label { Text(WallModel.title(l)) } icon: { Image(nsImage: LayoutThumbnail.image(l)) }
+                }
+            }
+        } label: {
+            Image(systemName: "rectangle.split.2x2")
+        }
+        .menuStyle(.button)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Layouts")
+        .accessibilityLabel("Layouts")
     }
 }
 

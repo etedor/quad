@@ -32,9 +32,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct PlaygroundWall: View {
     @Bindable var model: WallModel
     let wall: MockWall
-    @State private var row: BarRow?
-    @FocusState private var focused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let idleHide = 3.0
     @State private var controlsVisible = true
@@ -63,7 +60,7 @@ struct PlaygroundWall: View {
         }
         .background(.black)
         .overlay(alignment: .bottom) {
-            PlaygroundBar(model: model, wall: wall, row: $row)
+            PlaygroundBar(model: model, wall: wall)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("wall")) } action: { barFrame = $0 }
                 .padding(.bottom, 12)
                 .opacity(controlsVisible ? 1 : 0)
@@ -76,16 +73,8 @@ struct PlaygroundWall: View {
             menuOpen = false
             reveal()
         }
-        .onChange(of: row) { reveal() }
         .tint(.quadPurple)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($focused)
-        .onExitCommand {
-            if row != nil { withAnimation(PlaygroundBar.rowAnimation(reduceMotion: reduceMotion)) { row = nil } }
-        }
         .onAppear {
-            focused = true
             reveal()
         }
         .ignoresSafeArea()
@@ -100,7 +89,7 @@ struct PlaygroundWall: View {
         guard let p else {
             lastPointer = nil
             hideTask?.cancel()
-            if row == nil, !menuOpen { setControls(false) }
+            if !menuOpen { setControls(false) }
             return
         }
         guard p != lastPointer else { return }
@@ -118,7 +107,7 @@ struct PlaygroundWall: View {
         hideTask?.cancel()
         hideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(Self.idleHide))
-            guard !Task.isCancelled, row == nil, !overControls, !menuOpen else { return }
+            guard !Task.isCancelled, !overControls, !menuOpen else { return }
             setControls(false)
         }
     }
