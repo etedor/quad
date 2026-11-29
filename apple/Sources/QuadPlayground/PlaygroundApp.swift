@@ -49,8 +49,8 @@ struct PlaygroundWall: View {
                         .overlay(alignment: .topLeading) {
                             // the mock wall is fixed, so swaps and places do nothing here
                             TileMenu(model: model, tile: tile, state: MockWall.state, swap: { _ in }, place: { _ in })
-                                .padding()
-                                .padding(.top, touchesTop(tile) ? topInset : 0)
+                                .padding([.horizontal, .bottom])
+                                .padding(.top, topPadding(tile))
                                 .opacity(controlsVisible ? 1 : 0)
                                 .allowsHitTesting(controlsVisible)
                         }
@@ -87,8 +87,9 @@ struct PlaygroundWall: View {
         ))
     }
 
-    private func touchesTop(_ tile: Int) -> Bool {
-        (model.placements.first { $0.slot == tile }?.frame.minY ?? 1) < 0.5
+    private func topPadding(_ tile: Int) -> CGFloat? {
+        guard topInset > 0, (model.placements.first { $0.slot == tile }?.frame.minY ?? 1) < 0.5 else { return nil }
+        return topInset + 6
     }
 
     private func pointerMoved(to p: CGPoint?) {

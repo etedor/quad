@@ -31,9 +31,8 @@ struct WallView: View {
                                     model: model, tile: slot, state: client.state,
                                     swap: { client.swap(slot, $0) }, place: { client.place($0, in: slot) }
                                 )
-                                .padding()
-                                // a top-row label sits below the title-bar strip and its buttons
-                                .padding(.top, touchesTop(slot) ? topInset : 0)
+                                .padding([.horizontal, .bottom])
+                                .padding(.top, topPadding(slot))
                                 .opacity(controlsVisible ? 1 : 0)
                                 // a faded label opens no menu
                                 .allowsHitTesting(controlsVisible)
@@ -99,8 +98,11 @@ struct WallView: View {
         feed.view?.relayout()
     }
 
-    private func touchesTop(_ slot: Int) -> Bool {
-        (model.placements.first { $0.slot == slot }?.frame.minY ?? 1) < 0.5
+    /// A top-row label sits just under the title-bar strip, as far below it as the window buttons
+    /// sit below the window's edge; nil keeps the normal margin, as in full screen.
+    private func topPadding(_ slot: Int) -> CGFloat? {
+        guard topInset > 0, (model.placements.first { $0.slot == slot }?.frame.minY ?? 1) < 0.5 else { return nil }
+        return topInset + 6
     }
 
     /// Routes a pointer position from `WindowChrome`'s tracking area (the one source that
