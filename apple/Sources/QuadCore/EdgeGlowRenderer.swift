@@ -297,9 +297,10 @@ public final class EdgeGlowRenderer {
         if (v.a <= 1e-4) return 0;
         float3 lab = v.rgb / v.a;
         float hue = length(lab.yz), want = chroma.sample(s, in.p).r / v.a;
-        if (hue > 1e-4) lab.yz *= want / hue;
+        // 1.3: the glow reads richer than the picture's edge, which the blur and fade dull
+        if (hue > 1e-4) lab.yz *= 1.3 * want / hue;
         float3 colour = toSRGB(saturate(fromOklab(lab)));
-        float a = 0.75 * min(v.a, 1.0);
+        float a = 0.9 * min(v.a, 1.0);
         return float4(colour * a, a);
     }
     """
