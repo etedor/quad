@@ -7,7 +7,7 @@ let purple = NSColor(srgbRed: 0x91 / 255, green: 0x47 / 255, blue: 0xFF / 255, a
 let catalog = "tvOS/Assets.xcassets/AppIcon.brandassets"
 
 /// Draws a PNG `w`×`h` px: purple behind when `back`, the Q at `qShare` of the height when `front`.
-func png(_ path: String, _ w: Int, _ h: Int, back: Bool, front: Bool, qShare: Double = 0.6) {
+func png(_ path: String, _ w: Int, _ h: Int, back: Bool, front: Bool, qShare: Double = 0.75) {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8,
         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     rep.size = NSSize(width: w, height: h)
