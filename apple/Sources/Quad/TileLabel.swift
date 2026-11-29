@@ -29,7 +29,7 @@ struct TileLabel: View {
         .truncationMode(.tail)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .glassEffect(.regular, in: .rect(cornerRadius: 12))
+        .background(AppKitGlass(radius: 12))
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
     }

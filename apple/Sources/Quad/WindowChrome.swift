@@ -29,11 +29,17 @@ final class ChromeView: NSView {
     var onPointer: ((CGPoint?) -> Void)?
     var onButtonsFrame: ((CGRect) -> Void)?
     private var pointerArea: NSTrackingArea?
+    // pointer events that happened before the last menu closed; see `menuEnded`
+    private var staleBefore: TimeInterval = 0
+    private var menuEnd: NSObjectProtocol?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard let window, !configured else { return }
         configured = true
+        menuEnd = NotificationCenter.default.addObserver(
+            forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.menuEnded() }
         window.backgroundColor = .black
         window.acceptsMouseMovedEvents = true
         // the benchmark needs the same window every run, not the one saved from use. It passes
@@ -68,11 +74,26 @@ final class ChromeView: NSView {
 
     override func mouseMoved(with event: NSEvent) { reportPointer(event) }
     override func mouseEntered(with event: NSEvent) { reportPointer(event) }
-    override func mouseExited(with _: NSEvent) { onPointer?(nil) }
+    override func mouseExited(with event: NSEvent) {
+        guard event.timestamp >= staleBefore else { return }
+        onPointer?(nil)
+    }
 
     private func reportPointer(_ event: NSEvent) {
+        guard event.timestamp >= staleBefore else { return }
         let p = convert(event.locationInWindow, from: nil)
         onPointer?(CGPoint(x: p.x, y: bounds.height - p.y))
+    }
+
+    /// An open menu holds back this view's tracking events, then delivers them all at once when
+    /// it closes: every crossing between the menu and the window arrives as an exit and an enter
+    /// in the same instant, and the controls blink. Those events are dropped, and the pointer's
+    /// place now is reported in their stead.
+    private func menuEnded() {
+        staleBefore = ProcessInfo.processInfo.systemUptime
+        guard let window else { return }
+        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        onPointer?(bounds.contains(p) ? CGPoint(x: p.x, y: bounds.height - p.y) : nil)
     }
 
     // the buttons' container stays anchored to the top-left corner across a resize, so its

@@ -7,32 +7,30 @@ struct ControlBar<Source: WallSource>: View {
     @Bindable var model: WallModel
     let source: Source
 
-    // one circle's size, measured from Layouts, so the borderless Speaker takes the same slot
+    // one menu button's size, measured from Layouts, so Speaker takes the same slot
     @State private var slot: CGSize?
 
     var body: some View {
-        GlassEffectContainer(spacing: 8) {
-            // three groups, Layouts | 1-4 | Speaker: 8 pt inside a group and from the capsule's
-            // edges, twice that between groups
-            HStack(spacing: 16) {
-                LayoutsMenu(model: model)
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { slot = $0 }
-                HStack(spacing: 8) {
-                    ForEach(WallModel.slots, id: \.self) { tile in
-                        TileMenu(model: model, source: source, tile: tile)
-                    }
+        // three groups, Layouts | 1-4 | Speaker: 8 pt inside a group and from the capsule's
+        // edges, twice that between groups
+        HStack(spacing: 16) {
+            LayoutsMenu(model: model)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { slot = $0 }
+            HStack(spacing: 8) {
+                ForEach(WallModel.slots, id: \.self) { tile in
+                    TileMenu(model: model, source: source, tile: tile)
                 }
-                let mute = model.muteItem
-                Button { model.toggleMute() } label: { SpeakerSymbol(symbol: mute.symbol) }
-                    .buttonStyle(.borderless)
-                    .frame(width: slot?.width, height: slot?.height)
-                    .help(mute.title)
-                    .accessibilityLabel(mute.title)
             }
-            .font(.system(size: 15))
-            .padding(8)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            let mute = model.muteItem
+            Button { model.toggleMute() } label: { SpeakerSymbol(symbol: mute.symbol) }
+                .buttonStyle(.borderless)
+                .frame(width: slot?.width, height: slot?.height)
+                .help(mute.title)
+                .accessibilityLabel(mute.title)
         }
+        .font(.system(size: 15))
+        .padding(8)
+        .background(AppKitGlass())
     }
 }
 
@@ -52,7 +50,7 @@ struct LayoutsMenu: View {
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .barCircle()
+        .barSymbol()
         .help("Layouts")
         .accessibilityLabel("Layouts")
     }
@@ -101,19 +99,17 @@ struct TileMenu<Source: WallSource>: View {
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .barCircle()
+        .barSymbol()
         .help(me.title)
         .accessibilityLabel("Tile \(tile), \(me.title)")
     }
 }
 
 extension View {
-    /// The look of the bar's pull-downs: a glass circle with a purple label. On a menu, prominent
-    /// glass tints the label and leaves the glass clear.
-    func barCircle() -> some View {
-        buttonStyle(.glassProminent)
-            .buttonBorderShape(.circle)
-            .tint(.quadPurple)
+    /// The look of the bar's pull-downs: a purple symbol on the bar's glass.
+    func barSymbol() -> some View {
+        buttonStyle(.borderless)
+            .foregroundStyle(Color.quadPurple)
             .fixedSize()
     }
 }
