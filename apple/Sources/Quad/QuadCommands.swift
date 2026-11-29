@@ -39,3 +39,20 @@ struct QuadCommands: Commands {
         }
     }
 }
+
+/// The other three slots, in slot order, each swapping its stream with `slot`'s on the server.
+struct SwapItems: View {
+    let client: WallClient
+    let slot: Int
+
+    var body: some View {
+        ForEach(WallState.swapEntries(for: slot, in: client.state), id: \.tile) { e in
+            Button {
+                client.swap(slot, e.tile)
+            } label: {
+                Label(e.title, systemImage: "\(e.tile).circle.fill")
+                if let sub = e.subtitle { Text(sub) }
+            }
+        }
+    }
+}

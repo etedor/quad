@@ -9,6 +9,8 @@ let package = Package(
         .target(name: "QuadCore", dependencies: ["Zones"]),
         .testTarget(name: "QuadCoreTests", dependencies: ["QuadCore", "Zones"]),
         .executableTarget(name: "Quad", dependencies: ["QuadCore", "Zones"]),
+        // Quad's controls on a local mock wall; it shares Quad's views by symlink
+        .executableTarget(name: "QuadPlayground", dependencies: ["QuadCore", "Zones"]),
         .executableTarget(name: "zones-sweep", dependencies: ["Zones"]),
     ],
     // AppKit callbacks and AVFoundation notifications predate strict concurrency checking
