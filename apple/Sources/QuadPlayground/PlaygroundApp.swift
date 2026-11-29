@@ -10,6 +10,11 @@ struct PlaygroundApp: App {
     @State private var client = WallClient(base: ServerURL.fallback)
     @State private var tiles = WallModel.slots.map { TileModel(slot: $0, base: ServerURL.fallback) }
 
+    init() {
+        // the playground opens on the edge glow, the one being tuned
+        GlowFeed.style = .edges
+    }
+
     var body: some Scene {
         Window("Quad Playground", id: "wall") {
             WallView(model: model, client: client, tiles: tiles)

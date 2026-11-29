@@ -29,20 +29,21 @@ public final class EdgeGlowRenderer {
     private let cache: CVMetalTextureCache
     private var blur: MPSImageGaussianBlur
 
-    /// The edge glow's look, in view points where it's a length. The defaults are the trial's.
+    /// The edge glow's look, in view points where it's a length. The defaults are the first
+    /// trial's, which fixed the dominance, the occlusion and the grey seams.
     public struct Tuning: Equatable {
         /// Opacity right at a side, 0–1.
         public var strength: Float = 0.75
         /// Chroma against the sides' own; 1 keeps it.
-        public var chroma: Float = 1.15
+        public var chroma: Float = 1
         /// The Gaussian sigma of the fade out from a side.
         public var falloff: Float = 110
         /// The Gaussian sigma of the final softening.
         public var softness: Float = 40
         /// The stretch of the side a point takes its colour from: this much, plus `spreadSlope`
         /// times its distance from the side.
-        public var spread: Float = 20
-        public var spreadSlope: Float = 0.6
+        public var spread: Float = 5
+        public var spreadSlope: Float = 0
         /// Noise against visible steps in dim gradients, in 8-bit steps; 0 is none.
         public var dither: Float = 0
         public init() {}
