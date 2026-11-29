@@ -3,7 +3,7 @@ CONFIG ?= release
 PRODUCT ?= Quad
 APP := build/Quad.app
 
-.PHONY: app run playground sweep bench bench-accept clean
+.PHONY: app run playground tv-project tv tv-install sweep bench bench-accept clean
 
 # an ad hoc signature is enough for a build that never leaves this Mac
 app:
@@ -27,6 +27,27 @@ playground:
 	cp PlaygroundInfo.plist build/QuadPlayground.app/Contents/Info.plist
 	cp .build/$(CONFIG)/QuadPlayground build/QuadPlayground.app/Contents/MacOS/QuadPlayground
 	codesign --force --sign - build/QuadPlayground.app
+
+# the Apple TV app: XcodeGen writes Quad.xcodeproj from project.yml, and xcodebuild signs with
+# the team in QUAD_TEAM (automatic signing; a free Apple ID's personal team works)
+TV_APP := .build/tv/Build/Products/Release-appletvos/Quad.app
+# the Apple TV named Office; xcodebuild and devicectl find a network-paired TV reliably by UDID
+TV_ID ?= 06706d2ef8375b2a528280cc2a8ab5e719e1b3ea
+
+tv-project:
+	nix run nixpkgs#xcodegen -- generate --spec project.yml
+
+tv: tv-project
+	@test -n "$(QUAD_TEAM)" || { echo 'set QUAD_TEAM to the signing team ID'; exit 1; }
+	# the device destination lets a free team register the TV and get its 7-day profile
+	xcodebuild -project Quad.xcodeproj -scheme QuadTV -destination 'platform=tvOS,id=$(TV_ID)' \
+		-configuration Release -derivedDataPath .build/tv \
+		-allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+		QUAD_TEAM=$(QUAD_TEAM) build
+
+tv-install: tv
+	xcrun devicectl device install app --device $(TV_ID) $(TV_APP)
+	xcrun devicectl device process launch --device $(TV_ID) net.et42.quad
 
 sweep:
 	swift build -c release --product zones-sweep

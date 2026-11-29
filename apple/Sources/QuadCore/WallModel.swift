@@ -34,6 +34,9 @@ public final class WallModel {
 
     public var layout: Layout? { index < layouts.count ? layouts[index] : nil }
 
+    /// Whether a layout was ever chosen on this device; until then the best ranked one shows.
+    public var hasChoice: Bool { chosen != nil }
+
     /// Each shown slot and its tile, in points from the top-left corner. Slots fill the tiles in
     /// slot order, largest first; a layout with fewer tiles leaves the last slots off screen.
     public var placements: [(slot: Int, frame: CGRect)] {
