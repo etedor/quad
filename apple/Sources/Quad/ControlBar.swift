@@ -26,17 +26,30 @@ struct ControlBar: View {
     }
 }
 
-/// The layouts for this window, as View > Layouts lists them; the chosen one has a checkmark.
+/// The layouts for this window, one choice with a checkmark, for the inside of a menu. The bar's
+/// Layouts and View > Layouts both hold it.
+struct LayoutPicker: View {
+    @Bindable var model: WallModel
+
+    var body: some View {
+        Picker("Layouts", selection: Binding(get: { model.index }, set: { model.choose(index: $0) })) {
+            ForEach(Array(model.layouts.enumerated()), id: \.offset) { i, l in
+                Label { Text(WallModel.title(l)) } icon: { Image(nsImage: LayoutThumbnail.image(l)) }
+                    .tag(i)
+            }
+        }
+        .pickerStyle(.inline)
+        .labelsHidden()
+    }
+}
+
+/// The bar's Layouts pull-down.
 struct LayoutsMenu: View {
     @Bindable var model: WallModel
 
     var body: some View {
         Menu {
-            ForEach(Array(model.layouts.enumerated()), id: \.offset) { i, l in
-                Toggle(isOn: Binding(get: { model.index == i }, set: { if $0 { model.choose(index: i) } })) {
-                    Label { Text(WallModel.title(l)) } icon: { Image(nsImage: LayoutThumbnail.image(l)) }
-                }
-            }
+            LayoutPicker(model: model)
         } label: {
             Image(systemName: "rectangle.split.2x2")
         }
