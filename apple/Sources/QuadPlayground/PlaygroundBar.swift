@@ -90,8 +90,7 @@ struct TileMenu: View {
                 Label("Swap", systemImage: "arrow.left.arrow.right")
             }
         } label: {
-            // a menu's tint reaches a symbol label but not text, so the digit takes the colour itself
-            Text("\(tile)").foregroundStyle(Color.quadPurple)
+            Image(systemName: "\(tile).circle.fill")
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
