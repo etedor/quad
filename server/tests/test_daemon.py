@@ -324,6 +324,13 @@ def store_channels(daemon: Daemon) -> list[str | None]:
     return [e.identity if e else None for e in entries]
 
 
+def _assert_once(daemon: Daemon) -> None:
+    """No channel shows on two tiles, in the relay or the quad state."""
+    for channels in (store_channels(daemon), daemon.quad_state.channels):
+        shown = [c for c in channels if c]
+        assert len(shown) == len(set(shown)), channels
+
+
 class TestRefreshAndRecompose:
     """A refresh looks every channel up; the recompose it requests composes and pushes."""
 
@@ -1616,15 +1623,107 @@ class TestSources:
             await settle()
         assert store_channels(daemon)[1] == "sky"
 
-    async def test_the_source_itself_does_not_move(self, make_daemon, sky):
+    async def test_a_swap_moves_the_source_until_unpinned(self, make_daemon, sky):
         daemon = make_daemon()
         async with stepped(daemon) as loops:
             await loops.refresh()
-            with pytest.raises(OverrideError, match="sky stays on tile 2"):
-                await daemon.place("sky", 0)
-            with pytest.raises(OverrideError, match="sky stays on tile 2"):
-                await daemon.swap(1, 3)
-        assert store_channels(daemon)[1] == "sky"
+            moved = store_channels(daemon)[3]
+            await daemon.swap(1, 3)
+            await settle()
+            assert store_channels(daemon)[3] == "sky"
+            assert store_channels(daemon)[1] == moved
+            _assert_once(daemon)
+            await loops.refresh()
+            assert store_channels(daemon)[3] == "sky"
+            _assert_once(daemon)
+            await daemon.unpin(3)
+            await settle()
+            # the stream that had the slot goes back to rotation
+            assert store_channels(daemon)[1] == "sky"
+            _assert_once(daemon)
+
+    async def test_a_placed_source_returns_on_unpin_all(self, make_daemon, sky):
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            await daemon.place("sky", 0)
+            await settle()
+            assert store_channels(daemon)[0] == "sky"
+            _assert_once(daemon)
+            await daemon.unpin_all()
+            await settle()
+            assert store_channels(daemon)[1] == "sky"
+            _assert_once(daemon)
+
+    @pytest.mark.parametrize("outages, tile", [(GRACE_REFRESHES, 3), (GRACE_REFRESHES + 1, 1)])
+    async def test_a_moved_source_offline_past_the_grace_returns_to_its_slot(
+        self, make_daemon, sky, outages, tile
+    ):
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            await daemon.swap(1, 3)
+            await settle()
+            sky.clear()
+            for _ in range(outages):
+                await loops.refresh()
+                assert "sky" not in store_channels(daemon)
+                _assert_once(daemon)
+            sky.add("sky")
+            await loops.refresh()
+            assert store_channels(daemon)[tile] == "sky"
+            _assert_once(daemon)
+
+    async def test_a_lost_soft_hold_returns_the_source_in_the_same_refresh(
+        self, make_daemon, sky, twitch, config_path
+    ):
+        write_config(
+            config_path,
+            mode="local",
+            priorities={
+                1000: [{"urls": ["e"]}],
+                100: [{"urls": list(CHANNELS)}],
+                1: [{"urls": ["sky"]}],
+            },
+            sources=[{"name": "sky", "url": SKY_URL, "category": "Map", "slot": 2}],
+        )
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            await daemon.swap(1, 3)
+            await daemon.lock(3, soft=True)
+            await settle()
+            assert store_channels(daemon)[3] == "sky"
+            # e outscores the soft hold: it takes the tile, and sky its own slot at once
+            twitch.go_live("e")
+            await loops.refresh()
+            assert store_channels(daemon)[1] == "sky"
+            assert "e" in store_channels(daemon)
+            assert not daemon.overrides.holds
+            _assert_once(daemon)
+
+    async def test_a_manual_hold_on_its_slot_outlasts_the_moved_source(
+        self, make_daemon, sky, twitch
+    ):
+        twitch.go_live("e")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            await daemon.place("e", 3)
+            await settle()
+            # e's hold moves to sky's slot with e; sky holds 3
+            await daemon.swap(1, 3)
+            await settle()
+            assert store_channels(daemon)[1] == "e" and store_channels(daemon)[3] == "sky"
+            _assert_once(daemon)
+            await daemon.unpin(3)
+            await settle()
+            assert store_channels(daemon)[1] == "e"
+            _assert_once(daemon)
+            await daemon.unpin(1)
+            await settle()
+            assert store_channels(daemon)[1] == "sky"
+            _assert_once(daemon)
 
     async def test_viewer_counts_never_ask_twitch_for_a_source(self, make_daemon, sky, stats):
         daemon = make_daemon()

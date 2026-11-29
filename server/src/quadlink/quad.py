@@ -218,8 +218,8 @@ def _fixed(
     """Live sources the config fixes to a slot, each positioned there.
 
     A fixed source takes its slot back whenever it is in the pool, as a hard pin
-    does. A manual hold on the slot overrides it until that hold ends; meanwhile the
-    source competes like any channel.
+    does. Manual holds override it: one on the slot, until it ends, while the source
+    competes like any channel; and one of the source's own on another slot.
     """
     taken = {s.position for s in pinned.values()}
     return {
@@ -227,7 +227,7 @@ def _fixed(
         for source in config.sources
         if source.slot is not None
         and source.name in candidate_map
-        and source.name not in pinned
+        and source.name not in overrides.pins
         and source.slot - 1 not in overrides.holds
         and source.slot - 1 not in taken
     }

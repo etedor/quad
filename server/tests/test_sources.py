@@ -187,6 +187,36 @@ class TestFixedSlot:
         # with the hold gone, the source has its slot again
         assert _quad(pool, state).channels[1] == "sky"
 
+    def test_a_hard_hold_moves_the_source_off_its_slot(self):
+        pool = [_stream(c, 500) for c in "abcde"] + [_stream("sky", 1, True)]
+        state = _quad(pool, QuadState(), Overrides(holds={3: Hold("sky")}))
+        assert state.channels[3] == "sky"
+        assert state.channels[1] and state.channels[1] != "sky"
+        _assert_once(state)
+
+    def test_a_soft_hold_elsewhere_competes_instead_of_snapping_back(self):
+        # three others: the source is on screen either way, and the hold decides where
+        pool = [_stream(c, 500) for c in "abc"] + [_stream("sky", 1, True)]
+        state = _quad(pool, QuadState(), Overrides(holds={3: Hold("sky", soft=True)}))
+        assert state.channels[3] == "sky"
+        _assert_once(state)
+
+    def test_a_manual_hold_on_its_slot_and_its_own_elsewhere_show_it_once(self):
+        pool = [_stream(c, 500) for c in "abcde"] + [_stream("sky", 1, True)]
+        held = Overrides(holds={1: Hold("e"), 3: Hold("sky")})
+        state = _quad(pool, QuadState(), held)
+        assert state.channels[1] == "e" and state.channels[3] == "sky"
+        _assert_once(state)
+        # its own hold gone, the hold on its slot still wins
+        state = _quad(pool, state, Overrides(holds={1: Hold("e")}))
+        assert state.channels[1] == "e"
+        _assert_once(state)
+
+
+def _assert_once(state: QuadState) -> None:
+    shown = [c for c in state.channels if c]
+    assert len(shown) == len(set(shown)), state.channels
+
 
 class TestThumbnail:
     def _view(self, slot: int | None) -> ChannelView:
