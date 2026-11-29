@@ -18,6 +18,7 @@ struct WallView: View {
     @State private var menuOpen = false
 
     var body: some View {
+        let _ = debugLog.notice("WallView body")
         GeometryReader { geo in
             ZStack {
                 // the glow lies under all tiles, so no tile's light falls on another tile
@@ -46,8 +47,14 @@ struct WallView: View {
         }
         .coordinateSpace(.named("wall"))
         // a menu open from the bar or the menu bar keeps the controls up until it closes
-        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in menuOpen = true }
-        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { n in
+            let m = n.object as? NSMenu
+            debugLog.notice("menu begin \(m?.title ?? "?", privacy: .public) \(m.map { String(UInt(bitPattern: ObjectIdentifier($0).hashValue), radix: 16) } ?? "-", privacy: .public) items \(m?.items.count ?? -1)")
+            menuOpen = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { n in
+            let m = n.object as? NSMenu
+            debugLog.notice("menu end \(m?.title ?? "?", privacy: .public) \(m.map { String(UInt(bitPattern: ObjectIdentifier($0).hashValue), radix: 16) } ?? "-", privacy: .public)")
             menuOpen = false
             reveal()
         }
@@ -127,6 +134,7 @@ struct WallView: View {
 
     private func setControls(_ on: Bool) {
         guard controlsVisible != on else { return }
+        debugLog.notice("setControls \(on) menuOpen \(menuOpen) overControls \(overControls)")
         withAnimation(.easeOut(duration: on ? 0.15 : 0.4)) { controlsVisible = on }
     }
 }

@@ -11,12 +11,16 @@ struct ControlBar<Source: WallSource>: View {
     @State private var slot: CGSize?
 
     var body: some View {
+        let _ = debugLog.notice("ControlBar body")
         GlassEffectContainer(spacing: 8) {
             // three groups, Layouts | 1-4 | Speaker: 8 pt inside a group and from the capsule's
             // edges, twice that between groups
             HStack(spacing: 16) {
                 LayoutsMenu(model: model)
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { slot = $0 }
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                        debugLog.notice("ControlBar slot \($0.width) x \($0.height)")
+                        slot = $0
+                    }
                 HStack(spacing: 8) {
                     ForEach(WallModel.slots, id: \.self) { tile in
                         TileMenu(model: model, source: source, tile: tile)
@@ -65,6 +69,7 @@ struct TileMenu<Source: WallSource>: View {
     let tile: Int
 
     var body: some View {
+        let _ = debugLog.notice("TileMenu \(tile) body")
         let me = WallState.entry(for: tile, in: source.state)
         let audio = model.audioItem(for: tile)
         let candidates = source.state?.candidates ?? []

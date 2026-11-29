@@ -46,7 +46,9 @@ public final class WallClient: WallSource {
             // each event is one data line holding the full state; keepalives start with ":"
             for try await line in bytes.lines where line.hasPrefix("data:") {
                 do {
-                    state = try WallState.decode(Data(line.dropFirst(5).utf8))
+                    let s = try WallState.decode(Data(line.dropFirst(5).utf8))
+                    debugLog.notice("events state, changed \(s != self.state)")
+                    state = s
                 } catch {
                     Self.log.error("events: state did not decode: \(error, privacy: .public)")
                 }
