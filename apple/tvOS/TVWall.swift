@@ -197,7 +197,8 @@ struct TVWall: View {
             t.setAudible(model.audible == t.slot)
         }
         feed.size = model.size
-        feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame) }
+        let sides = Dictionary(uniqueKeysWithValues: GlowGeometry.edges(model.placements, in: model.size).map { ($0.slot, $0.sides) })
+        feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame, sides[$0.slot] ?? []) }
         feed.view?.relayout()
     }
 

@@ -3,7 +3,8 @@ import SwiftUI
 
 /// What the glow draws from: the lit tiles and the view's size, kept current by WallView.
 final class GlowFeed {
-    var lit: [(tile: TileModel, frame: CGRect)] = []
+    /// Each lit tile, and its sides that face a strip.
+    var lit: [(tile: TileModel, frame: CGRect, sides: Set<GlowGeometry.Side>)] = []
     var size: CGSize = .zero
     // SwiftUI doesn't observe the feed, so a change reaches the glow through its view directly
     weak var view: GlowNSView?
@@ -71,7 +72,7 @@ final class GlowNSView: NSView {
     @objc private func tick() {
         guard !feed.lit.isEmpty, let renderer else { return }
         var fresh = false
-        for (t, _) in feed.lit {
+        for (t, _, _) in feed.lit {
             if let f = t.newFrame() {
                 t.lastFrame = f
                 fresh = true
@@ -79,10 +80,11 @@ final class GlowNSView: NSView {
         }
         guard fresh else { return }
         let size = feed.size
-        let items = feed.lit.compactMap { t, f -> GlowRenderer.Item? in
+        let items = feed.lit.compactMap { t, f, sides -> GlowRenderer.Item? in
             guard let frame = t.lastFrame else { return nil }
             let r = GlowGeometry.rects(for: f, in: size)
-            return GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill)
+            return GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill,
+                                     tile: GlowGeometry.onCanvas(f, in: size), sides: sides)
         }
         renderer.render(items, size: GlowGeometry.canvas(for: size)) { [weak self] surface in
             CATransaction.begin()

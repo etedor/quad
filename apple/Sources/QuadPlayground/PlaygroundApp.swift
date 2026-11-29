@@ -1,8 +1,8 @@
 import QuadCore
 import SwiftUI
 
-/// Quad's wall, with live video from the relay, using SwiftUI's glass for the bar and labels in
-/// place of the app's AppKit glass. Its settings are its own, apart from the app's.
+/// Quad's wall with live video from the relay, for trying changes before the app takes them. Its
+/// settings are its own, apart from the app's.
 @main
 struct PlaygroundApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
