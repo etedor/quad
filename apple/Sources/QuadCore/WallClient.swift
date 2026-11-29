@@ -57,19 +57,10 @@ public final class WallClient {
         }
     }
 
-    /// Swaps the streams of tiles `a` and `b` on the server.
-    public func swap(_ a: Int, _ b: Int) {
-        send(.swap(tile: a, with: b))
-    }
-
-    /// Plays `channel` in `tile`; the server pins it there.
-    public func place(_ channel: String, in tile: Int) {
-        send(.place(channel: channel, tile: tile))
-    }
-
     private struct Failure: Decodable { let error: String }
 
-    private func send(_ action: WallState.Action) {
+    /// Posts `action` to `/api/actions`; a failure sets `actionError`.
+    public func send(_ action: WallState.Action) {
         var req = URLRequest(url: root.appending(path: "api/actions"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
