@@ -3,7 +3,7 @@ import SwiftUI
 
 enum BarRow { case layouts }
 
-/// The proposed control bar: Speaker, one pull-down per tile, then Layouts. Layouts and Close
+/// The proposed control bar: Layouts, one pull-down per tile, then Speaker. Layouts and Close
 /// work as in the live app's bar.
 struct PlaygroundBar: View {
     @Bindable var model: WallModel
@@ -40,20 +40,20 @@ struct PlaygroundBar: View {
         switch row {
         case nil:
             HStack(spacing: 18) {
-                let mute = model.muteItem
-                Button { model.toggleMute() } label: { SpeakerSymbol(symbol: mute.symbol) }
+                Button { show(.layouts) } label: { Image(systemName: "rectangle.split.2x2") }
                     .buttonStyle(.borderless)
-                    .help(mute.title)
-                    .accessibilityLabel(mute.title)
+                    .help("Layouts")
+                    .accessibilityLabel("Layouts")
                 HStack(spacing: 6) {
                     ForEach(WallModel.slots, id: \.self) { tile in
                         TileMenu(model: model, wall: wall, tile: tile)
                     }
                 }
-                Button { show(.layouts) } label: { Image(systemName: "rectangle.split.2x2") }
+                let mute = model.muteItem
+                Button { model.toggleMute() } label: { SpeakerSymbol(symbol: mute.symbol) }
                     .buttonStyle(.borderless)
-                    .help("Layouts")
-                    .accessibilityLabel("Layouts")
+                    .help(mute.title)
+                    .accessibilityLabel(mute.title)
             }
             .font(.system(size: 15))
         case .layouts:
