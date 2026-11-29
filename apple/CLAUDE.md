@@ -29,5 +29,5 @@ make bench                                 # memory/CPU benchmark; launches the 
 - Never run `heap`, `leaks`, `vmmap` or `footprint` against the running app: they suspend it and every tile stalls. Read memory with `proc_pid_rusage`.
 - Ask before restarting the app the owner is using; `make bench` restarts it.
 - Tiles set `preferredForwardBufferDuration = 1.5`, below the relay's PART-HOLD-BACK (1.62 s). Above it, AVFoundation's startup metric keeps every request's metrics and memory grows ~30 MB/min per tile.
-- After each rebuild the owner should see, relaunch on carbon: rsync this folder to carbon, `make app CONFIG=release` there, then `killall Quad; open <path>/build/Quad.app` in carbon's Rex Onboarding shell block.
+- After each rebuild the owner should see, relaunch on carbon: carbon has no Xcode, so build `make app CONFIG=release` here, rsync `build/Quad.app/` to carbon:Developer/quad/apple/build/Quad.app/, then run `killall Quad; open ~/Developer/quad/apple/build/Quad.app` in carbon's Rex Onboarding shell block.
 - Comments: lowercase, terse, why only.
