@@ -1,6 +1,6 @@
 # Apple client
 
-SwiftUI app for macOS 26 (`Quad.app`), with a platform-neutral core for future tvOS/iOS targets.
+SwiftUI apps for macOS 26 (`Quad.app`) and tvOS 26, on a platform-neutral core; iOS later.
 
 ## Layout
 
