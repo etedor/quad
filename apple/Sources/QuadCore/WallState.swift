@@ -8,26 +8,26 @@ public struct WallState: Decodable, Equatable {
 
     public struct Slot: Decodable, Equatable {
         /// 0-based; see `apiSlot(tile:)`.
-        public let slot: Int
-        public let channel: String?
-        public let displayName: String?
-        public let category: String?
+        public var slot: Int
+        public var channel: String?
+        public var displayName: String?
+        public var category: String?
     }
 
     public struct Channel: Decodable, Equatable {
-        public let channel: String
-        public let displayName: String
-        public let category: String?
-        public let state: String
+        public var channel: String
+        public var displayName: String
+        public var category: String?
+        public var state: String
         /// 0-based; see `apiSlot(tile:)`.
-        public let slot: Int?
-        public let extra: Bool
-        public let priority: Double?
+        public var slot: Int?
+        public var extra: Bool
+        public var priority: Double?
     }
 
-    public let v: Int
-    public let slots: [Slot]
-    public let channels: [Channel]
+    public var v: Int
+    public var slots: [Slot]
+    public var channels: [Channel]
 
     public static func decode(_ data: Data) throws -> WallState {
         let d = JSONDecoder()
@@ -37,8 +37,7 @@ public struct WallState: Decodable, Equatable {
 
     /// The channels a client can place, by the contract's Candidates rule.
     public var candidates: [Channel] {
-        var seen = Set<String>()
-        return channels.enumerated()
+        channels.enumerated()
             .filter { !$0.element.extra && $0.element.slot == nil && $0.element.state == "live" }
             // the offset keeps equal priorities in payload order; Swift's sort promises no stability
             .sorted { x, y in
@@ -46,7 +45,6 @@ public struct WallState: Decodable, Equatable {
                 return p != q ? p > q : x.offset < y.offset
             }
             .map(\.element)
-            .filter { seen.insert($0.channel).inserted }
     }
 
     /// One line of a swap menu: a tile, its streamer and the category.

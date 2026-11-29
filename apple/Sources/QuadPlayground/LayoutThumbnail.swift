@@ -1,0 +1,1 @@
+../Quad/LayoutThumbnail.swift

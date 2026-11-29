@@ -3,7 +3,7 @@ CONFIG ?= release
 PRODUCT ?= Quad
 APP := build/Quad.app
 
-.PHONY: app run sweep bench bench-accept clean
+.PHONY: app run playground sweep bench bench-accept clean
 
 # an ad hoc signature is enough for a build that never leaves this Mac
 app:
@@ -15,6 +15,13 @@ app:
 
 run: app
 	open $(APP)
+
+playground:
+	swift build -c $(CONFIG) --product QuadPlayground
+	mkdir -p build/QuadPlayground.app/Contents/MacOS
+	cp PlaygroundInfo.plist build/QuadPlayground.app/Contents/Info.plist
+	cp .build/$(CONFIG)/QuadPlayground build/QuadPlayground.app/Contents/MacOS/QuadPlayground
+	codesign --force --sign - build/QuadPlayground.app
 
 sweep:
 	swift build -c release --product zones-sweep
