@@ -394,6 +394,9 @@ class Daemon:
             lost = sorted(self.overrides.pins.keys() - overrides.pins.keys())
             logger.info("soft holds lost", channels=lost)
             self._set_overrides(overrides)
+            # a fixed source off its hold is due on its own slot now, not at the next refresh
+            if any((source := config.source(c)) and source.slot is not None for c in lost):
+                self.request_recompose()
         self._save_state()
         quad = state.quad
         self._on_screen = {}
@@ -432,7 +435,6 @@ class Daemon:
         invalid input, and otherwise saves the overrides and requests one recompose.
         """
         channel = channel.strip().lower()
-        self._check_fixed(channel, slot)
         configured = self._configured()
         if channel not in configured and channel not in self.overrides.extras:
             await self._look_up_outside(channel)
@@ -450,19 +452,7 @@ class Daemon:
         # with nothing to recompose from, the moved quad_state would never reach the relay
         if self._config is None or not self._pool:
             raise OverrideError("no live channels yet: wait for a refresh that finds one")
-        if a in range(4):
-            self._check_fixed(self.quad_state.channels[a], b)
         self._apply(*actions.swap(self.overrides, self.quad_state, a, b))
-
-    def _check_fixed(self, channel: str, slot: int) -> None:
-        """Refuse to move a source off the slot the config fixes it to.
-
-        Its slot can be overridden by hand, but the source itself goes nowhere else:
-        a hold elsewhere would show it twice once its fixed slot is free again.
-        """
-        source = self._config.source(channel) if self._config is not None else None
-        if source is not None and source.slot is not None and source.slot - 1 != slot:
-            raise OverrideError(f"{channel} stays on tile {source.slot}: the config fixes it there")
 
     async def unpin(self, slot: int) -> None:
         """End the tile's hold; the channel it replaced gets the tile back."""
