@@ -5,18 +5,13 @@ import SwiftUI
 struct ControlBar: View {
     @Bindable var model: WallModel
 
-    // one menu button's size, measured from Layouts, so Speaker takes the same slot
-    @State private var slot: CGSize?
-
     var body: some View {
         // Layouts | Speaker: 8 pt from the capsule's edges, twice that between them
         HStack(spacing: 16) {
             LayoutsMenu(model: model)
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { slot = $0 }
             let mute = model.muteItem
             Button { model.toggleMute() } label: { SpeakerSymbol(symbol: mute.symbol) }
                 .buttonStyle(.borderless)
-                .frame(width: slot?.width, height: slot?.height)
                 .help(mute.title)
                 .accessibilityLabel(mute.title)
         }
