@@ -12,6 +12,7 @@ struct TVWall: View {
     let address: ServerAddress
     let browser: ServerBrowser
     @State private var settingsShown = false
+    @State private var feed = TVGlowFeed()
     @Environment(\.scenePhase) private var phase
 
     private static let idleHide = 3.0
@@ -25,13 +26,17 @@ struct TVWall: View {
 
     var body: some View {
         GeometryReader { geo in
-            ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
-                ForEach(model.placements.map(\.slot), id: \.self) { n in
-                    TVTile(
-                        player: tiles[n - 1].player, entry: WallState.entry(for: n, in: client.state),
-                        heard: model.audible == n, labelShown: controlsVisible
-                    )
-                    .layoutValue(key: SlotKey.self, value: n)
+            ZStack {
+                // the glow lies under all tiles, so no tile's light falls on another tile
+                TVGlowView(feed: feed)
+                ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
+                    ForEach(model.placements.map(\.slot), id: \.self) { n in
+                        TVTile(
+                            player: tiles[n - 1].player, entry: WallState.entry(for: n, in: client.state),
+                            heard: model.audible == n, labelShown: controlsVisible
+                        )
+                        .layoutValue(key: SlotKey.self, value: n)
+                    }
                 }
             }
             .onChange(of: geo.size, initial: true) { _, size in
@@ -68,15 +73,20 @@ struct TVWall: View {
             client.start()
             reveal()
         }
-        .onChange(of: model.placements.map(\.slot), initial: true) { sync() }
+        // every tile's slot and frame: a new layout can keep the same slots
+        .onChange(of: model.placements.map { [Double($0.slot), $0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }, initial: true) { sync() }
         .onChange(of: model.audible) { sync() }
         // tvOS pauses the players on the Home screen and resumes the app where it was, minutes
         // behind the live edge; stopping them there and starting fresh items on return keeps
         // every tile live
         .onChange(of: phase) { _, p in
             switch p {
-            case .background: tiles.forEach { $0.setShown(false) }
-            case .active: sync()
+            case .background:
+                tiles.forEach { $0.setShown(false) }
+                feed.view?.setPaused(true)
+            case .active:
+                sync()
+                feed.view?.setPaused(false)
             default: break
             }
         }
@@ -149,6 +159,9 @@ struct TVWall: View {
             t.setShown(shown.contains(t.slot))
             t.setAudible(model.audible == t.slot)
         }
+        feed.size = model.size
+        feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame) }
+        feed.view?.relayout()
     }
 
     /// Shows the bar and labels, gives the bar focus, and restarts the countdown to hiding them.
