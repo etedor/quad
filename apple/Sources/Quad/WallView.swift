@@ -189,8 +189,9 @@ struct CroppedVideo: View {
     /// How much of the glow shows in the cut-away bars, against the strips outside the tiles:
     /// dimmer there, the bars still read as part of the tile's 16:9 frame.
     static let barGlow = 0.65
-    /// How far, in points, the dimming fades in from the picture's edge, so it leaves no line.
-    static let barFeather = 12.0
+    /// How far, in points, inside a slot side that faces a strip the bars fade to the strip's
+    /// glow, so the light runs on across the slot's edge.
+    static let barBand = 40.0
 
     var body: some View {
         GeometryReader { g in
@@ -199,20 +200,9 @@ struct CroppedVideo: View {
             ZStack(alignment: .topLeading) {
                 if picture.width < w || picture.height < h {
                     // opaque, so the wall's glow, with its neighbours' light, stays out of the bars
+                    // but for the band where they meet a strip, which the bar glow draws itself
                     Color.black
                     glow
-                    Rectangle()
-                        .fill(.black.opacity(1 - Self.barGlow))
-                        .mask {
-                            Rectangle().overlay(alignment: .topLeading) {
-                                Rectangle()
-                                    .frame(width: picture.width, height: picture.height)
-                                    .offset(x: picture.minX, y: picture.minY)
-                                    .blur(radius: Self.barFeather / 2)
-                                    .blendMode(.destinationOut)
-                            }
-                            .compositingGroup()
-                        }
                 }
                 PlayerLayerView(player: player)
                     .frame(width: w, height: h)

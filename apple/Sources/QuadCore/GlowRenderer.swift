@@ -41,10 +41,45 @@ public final class GlowRenderer {
         }
     }
 
+    /// A cropped tile's bars, drawn from its own glow: dimmed to `dim`, and over `band` pixels
+    /// inside each slot side that faces a strip, fading to the wall's glow there, so the light
+    /// runs on into the strip without a seam. Neighbours' light reaches the bars only in that band.
+    public struct Bars {
+        /// The wall's glow canvas, as `render` hands it back.
+        public let wall: IOSurface
+        /// Where this canvas's origin lies on the wall's, in pixels, y up.
+        public let offset: CGPoint
+        /// The slot on this canvas, in pixels, y up, and its sides that face a strip.
+        public let slot: CGRect
+        public let strips: Set<GlowGeometry.Side>
+        public let band: Double
+        public let dim: Double
+
+        public init(wall: IOSurface, offset: CGPoint, slot: CGRect, strips: Set<GlowGeometry.Side>, band: Double, dim: Double) {
+            self.wall = wall
+            self.offset = offset
+            self.slot = slot
+            self.strips = strips
+            self.band = band
+            self.dim = dim
+        }
+    }
+
+    private struct BarsUniform {
+        var slot: SIMD4<Float>
+        var strips: SIMD4<Float>
+        var offset: SIMD2<Float>
+        var wall: SIMD2<Float>
+        var size: SIMD2<Float>
+        var band: Float
+        var dim: Float
+    }
+
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let picture: MTLRenderPipelineState
     private let compose: MTLRenderPipelineState
+    private let composeBars: MTLRenderPipelineState
     private let cache: CVMetalTextureCache
     private let washBlur: MPSImageGaussianBlur
     private let spillBlur: MPSImageGaussianBlur
@@ -87,11 +122,13 @@ public final class GlowRenderer {
         }
         // pictures add up, so where two tiles' pictures overlap the glow takes the mean of both
         guard let cache = c, let picture = pipe("placed", "picture", [.rgba16Float, .r16Float], adding: true),
-              let compose = pipe("full", "compose", [.bgra8Unorm]) else { return nil }
+              let compose = pipe("full", "compose", [.bgra8Unorm]),
+              let composeBars = pipe("full", "composeBars", [.bgra8Unorm]) else { return nil }
         self.device = device
         self.queue = queue
         self.picture = picture
         self.compose = compose
+        self.composeBars = composeBars
         self.cache = cache
         washBlur = MPSImageGaussianBlur(device: device, sigma: washSigma)
         spillBlur = MPSImageGaussianBlur(device: device, sigma: spillSigma)
@@ -100,8 +137,9 @@ public final class GlowRenderer {
     }
 
     /// Renders `items` onto a canvas of `size` pixels and hands the result to `done` on the main
-    /// queue. Skips the frame while the previous one is still on the GPU.
-    public func render(_ items: [Item], size: CGSize, done: @escaping (IOSurface) -> Void) {
+    /// queue. Skips the frame while the previous one is still on the GPU. With `bars`, the canvas
+    /// is a cropped tile's own, and comes out as its bars look.
+    public func render(_ items: [Item], size: CGSize, bars: Bars? = nil, done: @escaping (IOSurface) -> Void) {
         guard !busy, size.width >= 1, size.height >= 1, let c = canvases(size), let out = output(size),
               let cmd = queue.makeCommandBuffer() else { return }
         var held: [CVMetalTexture] = []
@@ -167,11 +205,27 @@ public final class GlowRenderer {
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
         guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
-        enc.setRenderPipelineState(compose)
+        enc.setRenderPipelineState(bars == nil ? compose : composeBars)
         enc.setFragmentTexture(c.washOut, index: 0)
         enc.setFragmentTexture(c.spillOut, index: 1)
         enc.setFragmentTexture(c.washChromaOut, index: 2)
         enc.setFragmentTexture(c.spillChromaOut, index: 3)
+        if let b = bars {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: b.wall.width, height: b.wall.height, mipmapped: false)
+            d.usage = .shaderRead
+            guard let wall = device.makeTexture(descriptor: d, iosurface: b.wall, plane: 0) else { return }
+            func on(_ side: GlowGeometry.Side) -> Float { b.strips.contains(side) ? 1 : 0 }
+            var u = BarsUniform(
+                slot: SIMD4(Float(b.slot.minX), Float(b.slot.minY), Float(b.slot.maxX), Float(b.slot.maxY)),
+                strips: SIMD4(on(.top), on(.bottom), on(.left), on(.right)),
+                offset: SIMD2(Float(b.offset.x), Float(b.offset.y)),
+                wall: SIMD2(Float(b.wall.width), Float(b.wall.height)),
+                size: SIMD2(Float(size.width), Float(size.height)),
+                band: Float(b.band), dim: Float(b.dim)
+            )
+            enc.setFragmentBytes(&u, length: MemoryLayout<BarsUniform>.stride, index: 0)
+            enc.setFragmentTexture(wall, index: 4)
+        }
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         enc.endEncoding()
         busy = true
@@ -349,6 +403,28 @@ public final class GlowRenderer {
         float4 w = encode(wash.sample(s, in.uv), washChroma.sample(s, in.uv).r) * 0.32;
         float4 p = encode(spill.sample(s, in.uv), spillChroma.sample(s, in.uv).r) * 0.64;
         return p + w * (1 - p.a);
+    }
+    struct Bars { float4 slot; float4 strips; float2 offset; float2 wall; float2 size; float band; float dim; };
+    // a cropped tile's bars: its own glow, dimmed, fading near each slot side that faces a strip
+    // to the wall's glow, which the strip beyond shows. Both are premultiplied over the same black
+    fragment float4 composeBars(VOut in [[stage_in]], texture2d<float> wash [[texture(0)]],
+                                texture2d<float> spill [[texture(1)]], texture2d<float> washChroma [[texture(2)]],
+                                texture2d<float> spillChroma [[texture(3)]], texture2d<float> wall [[texture(4)]],
+                                constant Bars& b [[buffer(0)]]) {
+        constexpr sampler s(filter::linear);
+        float4 w = encode(wash.sample(s, in.uv), washChroma.sample(s, in.uv).r) * 0.32;
+        float4 p = encode(spill.sample(s, in.uv), spillChroma.sample(s, in.uv).r) * 0.64;
+        float4 own = (p + w * (1 - p.a)) * b.dim;
+        // this pixel on the canvas, y up, and on the wall's
+        float2 at = float2(in.uv.x, 1 - in.uv.y) * b.size;
+        float2 there = at + b.offset;
+        float4 shared = wall.sample(s, float2(there.x / b.wall.x, 1 - there.y / b.wall.y));
+        float t = 0;
+        if (b.strips.x > 0.5) t = max(t, 1 - smoothstep(0.0, b.band, b.slot.w - at.y));
+        if (b.strips.y > 0.5) t = max(t, 1 - smoothstep(0.0, b.band, at.y - b.slot.y));
+        if (b.strips.z > 0.5) t = max(t, 1 - smoothstep(0.0, b.band, at.x - b.slot.x));
+        if (b.strips.w > 0.5) t = max(t, 1 - smoothstep(0.0, b.band, b.slot.z - at.x));
+        return mix(own, shared, t);
     }
     """
 }

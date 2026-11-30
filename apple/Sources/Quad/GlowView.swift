@@ -116,21 +116,26 @@ final class GlowNSView: NSView {
                                      active: feed.areas.current(t.slot, at: now),
                                      slot: slot.map { (GlowGeometry.onCanvas($0.0, in: size), $0.1) })
         }
+        let crop = feed.cropBars
         renderer.render(items, size: GlowGeometry.canvas(for: size)) { [weak self] surface in
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             self?.glowLayer.contents = surface
             CATransaction.commit()
+            // the bars fade into the wall's glow at the strips, so they draw from this frame's
+            if crop { self?.renderBarGlows(lit, wall: surface, size: size, at: now) }
         }
-        if feed.cropBars { renderBarGlows(lit, at: now) }
     }
 
     /// Each cropped tile's bars glow with its own picture alone, so no neighbour's light shows
     /// there; the shared canvas behind lights only the strips outside the tiles.
-    private func renderBarGlows(_ lit: [(tile: TileModel, frame: CGRect, sides: Set<GlowGeometry.Side>, slot: (CGRect, Set<GlowGeometry.Side>)?)], at now: Date) {
+    private func renderBarGlows(
+        _ lit: [(tile: TileModel, frame: CGRect, sides: Set<GlowGeometry.Side>, slot: (CGRect, Set<GlowGeometry.Side>)?)],
+        wall: IOSurface, size: CGSize, at now: Date
+    ) {
         for (t, picture, _, slot) in lit {
-            guard let slot = slot?.0, let frame = t.lastFrame, let view = feed.barGlows[t.slot],
-                  let g = GlowGeometry.barGlow(slot: slot, picture: picture) else { continue }
+            guard let (slotFrame, strips) = slot, let frame = t.lastFrame, let view = feed.barGlows[t.slot],
+                  let g = GlowGeometry.barGlow(slot: slotFrame, picture: picture, in: size) else { continue }
             if barRenderers[t.slot] == nil {
                 barRenderers[t.slot] = GlowRenderer(
                     washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
@@ -139,7 +144,9 @@ final class GlowNSView: NSView {
             }
             let item = GlowRenderer.Item(frame: frame, wash: g.wash, spill: g.spill, tile: g.tile, sides: g.sides,
                                          active: feed.areas.current(t.slot, at: now))
-            barRenderers[t.slot]?.render([item], size: g.canvas) { [weak view] in view?.show($0) }
+            let bars = GlowRenderer.Bars(wall: wall, offset: g.offset, slot: g.slotOnCanvas, strips: strips,
+                                         band: CroppedVideo.barBand * GlowGeometry.pxPerPt, dim: CroppedVideo.barGlow)
+            barRenderers[t.slot]?.render([item], size: g.canvas, bars: bars) { [weak view] in view?.show($0) }
         }
     }
 }
