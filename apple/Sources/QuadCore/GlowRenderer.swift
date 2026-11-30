@@ -21,16 +21,20 @@ public final class GlowRenderer {
         public let tile: CGRect
         /// The tile's sides that face a strip (GlowGeometry.edges); past the others it gives no light.
         public let sides: Set<GlowGeometry.Side>
+        /// The active picture inside any bars, in texture coordinates (GlowProbe): its edge is the
+        /// edge the glow starts from.
+        public let active: CGRect
 
-        public init(frame: CVPixelBuffer, wash: CGRect, spill: CGRect, tile: CGRect, sides: Set<GlowGeometry.Side>) {
+        public init(frame: CVPixelBuffer, wash: CGRect, spill: CGRect, tile: CGRect, sides: Set<GlowGeometry.Side>,
+                    active: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) {
             self.frame = frame
             self.wash = wash
             self.spill = spill
             self.tile = tile
             self.sides = sides
+            self.active = active
         }
     }
-
 
     private let device: MTLDevice
     private let queue: MTLCommandQueue
@@ -125,6 +129,7 @@ public final class GlowRenderer {
             for (y, cbcr, item) in planes {
                 let r = item[keyPath: rect], t = item.tile
                 func emits(_ side: GlowGeometry.Side) -> Float { item.sides.contains(side) ? 1 : 0 }
+                let a = item.active
                 var q = Quad(
                     box: SIMD4(Float(r.minX), Float(r.minY), Float(r.maxX), Float(r.maxY)),
                     tile: SIMD4(Float(t.minX), Float(t.minY), Float(t.maxX), Float(t.maxY)),
@@ -132,7 +137,8 @@ public final class GlowRenderer {
                     emit: SIMD4(emits(.top), emits(.bottom), emits(.left), emits(.right)),
                     // the falloff and the feather past an unlit side follow the canvas's blur
                     opts: SIMD4(sigma, sigma, Float(size.width), Float(size.height)),
-                    step: SIMD2(Float(1 / (4 * max(r.width, 1))), Float(1 / (4 * max(r.height, 1))))
+                    active: SIMD4(Float(a.minX), Float(a.minY), Float(a.maxX), Float(a.maxY)),
+                    step: SIMD2(Float(a.width / (4 * max(r.width, 1))), Float(a.height / (4 * max(r.height, 1))))
                 )
                 enc.setVertexBytes(&q, length: MemoryLayout<Quad>.stride, index: 0)
                 enc.setFragmentBytes(&q, length: MemoryLayout<Quad>.stride, index: 0)
@@ -214,12 +220,14 @@ public final class GlowRenderer {
     }
 
     /// One picture on a canvas, in canvas pixels, y up. opts: falloff sigma, feather past an
-    /// unlit side, canvas width and height.
+    /// unlit side, canvas width and height. active: the part of the picture drawn, in texture
+    /// coordinates.
     private struct Quad {
         var box: SIMD4<Float>
         var tile: SIMD4<Float>
         var emit: SIMD4<Float>
         var opts: SIMD4<Float>
+        var active: SIMD4<Float>
         var step: SIMD2<Float>
     }
 
@@ -229,7 +237,7 @@ public final class GlowRenderer {
     private static let shaders = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Quad { float4 box; float4 tile; float4 emit; float4 opts; float2 step; };
+    struct Quad { float4 box; float4 tile; float4 emit; float4 opts; float4 active; float2 step; };
     struct VOut { float4 pos [[position]]; float2 uv; float2 p; };
     // "quad" is reserved in Metal
     vertex VOut placed(uint vid [[vertex_id]], constant Quad& q [[buffer(0)]]) {
@@ -286,10 +294,11 @@ public final class GlowRenderer {
         if (q.emit.y < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.y - p.y) * inX;
         if (q.emit.z < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.x - p.x) * inY;
         if (q.emit.w < 0.5) w *= 1 - smoothstep(0.0, f, p.x - q.tile.z) * inY;
+        float2 uv = mix(q.active.xy, q.active.zw, in.uv);
         float3 sum = 0;
         for (int i = 0; i < 4; i++)
             for (int j = 0; j < 4; j++)
-                sum += toLinear(saturate(rgb(y, c, s, in.uv + (float2(i, j) - 1.5) * q.step)));
+                sum += toLinear(saturate(rgb(y, c, s, uv + (float2(i, j) - 1.5) * q.step)));
         float3 lab = toOklab(sum / 16);
         return { float4(lab * w, w), length(lab.yz) * w };
     }

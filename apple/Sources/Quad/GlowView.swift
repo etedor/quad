@@ -30,6 +30,7 @@ final class GlowNSView: NSView {
         spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)
     )
     private var link: CADisplayLink?
+    private var probes: [Int: GlowProbe] = [:]
 
     init(feed: GlowFeed) {
         self.feed = feed
@@ -83,8 +84,11 @@ final class GlowNSView: NSView {
         let items = feed.lit.compactMap { t, f, sides -> GlowRenderer.Item? in
             guard let frame = t.lastFrame else { return nil }
             let r = GlowGeometry.rects(for: f, in: size)
+            let probe = probes[t.slot] ?? GlowProbe()
+            probes[t.slot] = probe
+            probe.update(frame)
             return GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill,
-                                     tile: GlowGeometry.onCanvas(f, in: size), sides: sides)
+                                     tile: GlowGeometry.onCanvas(f, in: size), sides: sides, active: probe.active)
         }
         renderer.render(items, size: GlowGeometry.canvas(for: size)) { [weak self] surface in
             CATransaction.begin()
