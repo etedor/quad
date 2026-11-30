@@ -83,7 +83,9 @@ struct WallView: View {
         }
         .background(WindowChrome(
             controlsVisible: controlsVisible,
-            onButtonsFrame: { buttonsFrame = $0 }
+            onButtonsFrame: { buttonsFrame = $0 },
+            // a wall nobody can see needn't keep the display awake
+            onVisible: { on in tiles.forEach { $0.player.preventsDisplaySleepDuringVideoPlayback = on } }
         ))
         // every tile's slot and frame: a new layout can keep the same slots and the same size
         .onChange(of: model.placements.map { [Double($0.slot), $0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }, initial: true) { sync() }

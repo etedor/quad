@@ -35,6 +35,9 @@ public final class TileModel {
         self.slot = slot
         self.base = base
         player.isMuted = true
+        // off by default on macOS; AVFoundation holds the display awake only while it plays, so
+        // a stopped or paused tile releases it
+        player.preventsDisplaySleepDuringVideoPlayback = true
         waiting = player.observe(\.timeControlStatus) { [slot] player, _ in
             let state = ["paused", "waiting", "playing"][player.timeControlStatus.rawValue]
             let reason = player.reasonForWaitingToPlay?.rawValue ?? "-"
