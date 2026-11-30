@@ -82,7 +82,7 @@ private func pixels(_ image: CGImage) -> (bytes: [UInt8], width: Int) {
         for x in Array(0..<79) + Array(561..<640) {
             let a = px(plain, x, y), b = px(shaded, x, y)
             for c in 0..<3 {
-                #expect(abs(b[c] - a[c] * BarShade.barGlow) <= 1.5, "bar at x \(x), y \(y): \(b) is \(a) × \(BarShade.barGlow)")
+                #expect(abs(b[c] - a[c] * BarShade.defaultGlow) <= 1.5, "bar at x \(x), y \(y): \(b) is \(a) × \(BarShade.defaultGlow)")
             }
         }
         for x in [81, 320, 558] {

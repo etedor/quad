@@ -209,9 +209,11 @@ struct CroppedVideo: View {
 struct BarShade: View {
     let size: CGSize
     let picture: CGRect
+    /// How much of the glow shows through the bars; the playground's slider sets it, the app keeps
+    /// `defaultGlow`.
+    @AppStorage(barGlowKey) private var barGlow = BarShade.defaultGlow
 
-    /// How much of the glow shows through the bars.
-    static let barGlow = 0.65
+    static let defaultGlow = 0.65
 
     var body: some View {
         let bars = [
@@ -223,7 +225,7 @@ struct BarShade: View {
         ZStack(alignment: .topLeading) {
             ForEach(bars.indices, id: \.self) { i in
                 Rectangle()
-                    .fill(.black.opacity(1 - Self.barGlow))
+                    .fill(.black.opacity(1 - barGlow))
                     .frame(width: max(0, bars[i].width), height: max(0, bars[i].height))
                     .offset(x: bars[i].minX, y: bars[i].minY)
             }
