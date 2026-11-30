@@ -18,7 +18,7 @@ struct WallView: View {
     @State private var buttonsFrame = CGRect.zero
     @State private var menuOpen = false
     @State private var topInset: CGFloat = 0
-    private var video = VideoSettings.shared
+    @AppStorage(cropBarsKey) private var cropBars = true
 
     var body: some View {
         GeometryReader { geo in
@@ -28,7 +28,7 @@ struct WallView: View {
                 ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
                     ForEach(model.placements.map(\.slot), id: \.self) { slot in
                         CroppedVideo(player: tiles[slot - 1].player,
-                                     active: video.cropBars ? feed.areas.rects[slot] ?? ActiveAreas.whole : ActiveAreas.whole)
+                                     active: cropBars ? feed.areas.rects[slot] ?? ActiveAreas.whole : ActiveAreas.whole)
                             .overlay(alignment: .topLeading) {
                                 TileMenu(
                                     model: model, tile: slot, state: client.state, send: client.send
@@ -94,7 +94,7 @@ struct WallView: View {
         .onChange(of: model.placements.map { [Double($0.slot), $0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }, initial: true) { sync() }
         .onChange(of: model.audible, initial: true) { sync() }
         .onChange(of: model.size) { sync() }
-        .onChange(of: video.cropBars) { sync() }
+        .onChange(of: cropBars) { sync() }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             tiles.forEach { $0.checkProgress() }
             readActiveAreas()
@@ -123,8 +123,8 @@ struct WallView: View {
         let sides = Dictionary(uniqueKeysWithValues: GlowGeometry.edges(model.placements, in: model.size).map { ($0.slot, $0.sides) })
         feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame, sides[$0.slot] ?? []) }
         feed.shown = model.placements.map { (tiles[$0.slot - 1], $0.frame) }
-        feed.cropBars = video.cropBars
-        feed.areas.snaps = video.cropBars
+        feed.cropBars = cropBars
+        feed.areas.snaps = cropBars
         feed.view?.relayout()
     }
 
