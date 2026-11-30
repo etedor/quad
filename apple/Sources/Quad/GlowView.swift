@@ -6,6 +6,9 @@ import SwiftUI
 let cropBarsKey = "cropBars"
 /// The defaults key for how much of the glow shows through cropped bars (BarShade).
 let barGlowKey = "barGlow"
+/// The defaults key for whether cropped bars take the same light as the strips, neighbours'
+/// included (GlowRenderer.occludeAfterBlur off); the playground's Video menu turns it on.
+let barsShareLightKey = "barsShareLight"
 
 /// What the glow draws from: the lit tiles and the view's size, kept current by WallView.
 final class GlowFeed {
@@ -106,6 +109,7 @@ final class GlowNSView: NSView {
         guard fresh else { return }
         let size = feed.size
         let now = Date()
+        renderer.occludeAfterBlur = !UserDefaults.standard.bool(forKey: barsShareLightKey)
         let items = lit.compactMap { t, f, sides, slot -> GlowRenderer.Item? in
             guard let frame = t.lastFrame else { return nil }
             let r = GlowGeometry.rects(for: f, in: size)

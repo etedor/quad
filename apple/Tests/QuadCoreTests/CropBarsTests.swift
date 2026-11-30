@@ -363,3 +363,21 @@ private func writeColumn(_ s: IOSurface, picture: CGRect, path: String) {
     CGImageDestinationAddImage(dest, screen.makeImage()!, nil)
     CGImageDestinationFinalize(dest)
 }
+
+@MainActor @Test func barsThatShareTheStripsLightMeetThemWithoutAStep() async throws {
+    // the stacked column, bars shown at full glow, the cut after the blur off
+    let yellow = solid(y: 200, cb: 40, cr: 150), blue = solid(y: 70, cb: 170, cr: 112)
+    let frames = [yellow, yellow, blue, yellow], active = [whole, whole, pillarbox, whole]
+    let wall = try await wallGlow(column.size, column.slots, active, frames, afterBlur: false)
+    let slot = column.slots[2], picture = GlowGeometry.cropped(slot, active: pillarbox)
+    func grey(_ c: [Double]) -> Double { 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] }
+    for y in [slot.minY + 10, slot.midY, slot.maxY - 10] {
+        let xs = Array(stride(from: picture.maxX, to: column.size.width, by: 10))
+        let light = xs.map { grey(glowRGB(wall, CGPoint(x: $0, y: y))) }
+        let steps = zip(light, light.dropFirst()).map { abs($1 - $0) }
+        for i in steps.indices {
+            let around = [i > 0 ? steps[i - 1] : 0, i + 1 < steps.count ? steps[i + 1] : 0].max()!
+            #expect(steps[i] <= 2 * around + 2, "a step at x \(xs[i]) on row \(y): \(light.map { Int($0) })")
+        }
+    }
+}
