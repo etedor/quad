@@ -1,8 +1,10 @@
 import QuadCore
 import SwiftUI
 
-/// The tiles in the chosen layout for the safe area, with the glow behind them. A tap shows the
-/// tiles' labels and the bar; they fade after 3 s. A tap on a label opens its tile's menu.
+/// The tiles in the chosen layout for the whole screen, with the glow behind them: video may run
+/// under the Dynamic Island and the rounded corners, while the labels and the bar stay in the
+/// safe area. A tap shows the labels and the bar; they fade after 3 s. A tap on a label opens its
+/// tile's menu.
 struct PhoneWall: View {
     @Bindable var model: WallModel
     let client: WallClient
@@ -13,20 +15,26 @@ struct PhoneWall: View {
     @State private var settingsShown = false
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
+    @State private var insets = EdgeInsets()
     @Environment(\.scenePhase) private var phase
 
     private static let idleHide = 3.0
 
     var body: some View {
         GeometryReader { geo in
+            let i = insets
+            let safe = CGRect(x: i.leading, y: i.top, width: geo.size.width - i.leading - i.trailing,
+                              height: geo.size.height - i.top - i.bottom)
             ZStack {
                 // a tap anywhere but a label or the bar lands here, through the tiles and glow
                 Color.clear
                     .contentShape(.rect)
                     .onTapGesture { reveal() }
                     .accessibilityIdentifier("wall")
+                    // UI tests check the labels and the bar against the safe area
+                    .accessibilityValue("\(Int(safe.minX)) \(Int(safe.minY)) \(Int(safe.width)) \(Int(safe.height))")
                 // the glow lies under all tiles, so no tile's light falls on another tile; it
-                // reaches past the safe area, into the space around a notch or the home bar
+                // reaches the screen's edges
                 GlowView(feed: feed)
                     .allowsHitTesting(false)
                 ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
@@ -36,18 +44,27 @@ struct PhoneWall: View {
                             .allowsHitTesting(false)
                             .overlay(alignment: .topLeading) {
                                 TileMenu(model: model, tile: slot, state: client.state, send: client.send)
-                                    .padding(8)
+                                    .padding(labelInsets(slot, safe: safe))
                                     .opacity(controlsVisible ? 1 : 0)
                                     // a faded label opens no menu; the tap shows the controls
                                     .allowsHitTesting(controlsVisible)
                                     .accessibilityIdentifier("label-\(slot)")
                             }
+                            // UI tests compare the video's frame with the tile's
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("tile-\(slot)")
                             .layoutValue(key: SlotKey.self, value: slot)
                     }
                 }
             }
-            // the layout engine fills the safe area, so no tile sits under a notch or the home bar
             .onChange(of: geo.size, initial: true) { _, size in model.resize(to: size) }
+        }
+        // the tiles use the whole screen; the bar, outside this, keeps to the safe area
+        .ignoresSafeArea()
+        // inside, the safe area's insets read as zero; this sibling keeps the safe area, so its
+        // insets are the screen's
+        .background {
+            Color.clear.onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets = $0 }
         }
         .overlay(alignment: .bottom) {
             ControlBar(model: model) { settingsShown = true }
@@ -90,6 +107,14 @@ struct PhoneWall: View {
         .sheet(isPresented: $settingsShown) {
             ServerSettings(address: address, browser: browser)
         }
+    }
+
+    /// A label's padding in its tile: 8 pt from the tile's corner, or from the safe area's edge
+    /// where the tile runs past it, and no wider than the safe area.
+    private func labelInsets(_ slot: Int, safe: CGRect) -> EdgeInsets {
+        guard let f = model.placements.first(where: { $0.slot == slot })?.frame else { return EdgeInsets(top: 8, leading: 8, bottom: 0, trailing: 0) }
+        return EdgeInsets(top: max(8, safe.minY - f.minY + 8), leading: max(8, safe.minX - f.minX + 8),
+                          bottom: 0, trailing: max(0, f.maxX - safe.maxX))
     }
 
     /// Starts or stops each player for its place on screen, and lets only the heard tile decode
