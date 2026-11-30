@@ -1,6 +1,5 @@
 import CoreVideo
 import Foundation
-import IOSurface
 import Testing
 @testable import QuadCore
 
@@ -67,11 +66,7 @@ private let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
 }
 
 /// A 64×36 video-range BT.709 4:2:0 picture whose rows from the top take `row(y)` as (y, cb, cr).
-func banded(_ row: (Int) -> (UInt8, UInt8, UInt8)) -> CVPixelBuffer { patterned { _, y in row(y) } }
-
-/// A 64×36 video-range BT.709 4:2:0 picture whose pixels take `at(x, y)` as (y, cb, cr), y from
-/// the top; chroma follows each 2×2 block's top-left pixel.
-func patterned(_ at: (Int, Int) -> (UInt8, UInt8, UInt8)) -> CVPixelBuffer {
+private func banded(_ row: (Int) -> (UInt8, UInt8, UInt8)) -> CVPixelBuffer {
     var buf: CVPixelBuffer?
     CVPixelBufferCreate(nil, 64, 36, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [
         kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
@@ -84,7 +79,7 @@ func patterned(_ at: (Int, Int) -> (UInt8, UInt8, UInt8)) -> CVPixelBuffer {
         let stride = CVPixelBufferGetBytesPerRowOfPlane(b, plane)
         for y in 0..<CVPixelBufferGetHeightOfPlane(b, plane) {
             for x in 0..<CVPixelBufferGetWidthOfPlane(b, plane) {
-                let c = plane == 0 ? at(x, y) : at(2 * x, 2 * y)
+                let c = row(plane == 0 ? y : 2 * y)
                 if plane == 0 {
                     base[y * stride + x] = c.0
                 } else {
@@ -104,58 +99,4 @@ func patterned(_ at: (Int, Int) -> (UInt8, UInt8, UInt8)) -> CVPixelBuffer {
     for i in 0..<3 { p.update(frame, now: Date(timeIntervalSince1970: Double(i) * 2)) }
     #expect(abs(p.active.maxY - 30.0 / 36) < 0.02, "\(p.active)")
     #expect(abs(p.active.minY) < 0.02 && abs(p.active.width - 1) < 0.02)
-}
-
-/// Renders one tile lit from the top on a 300×300 canvas and returns the glow 20 px above it as
-/// unpremultiplied 0–1 RGB, and its alpha 0–1.
-@MainActor private func above(_ frame: CVPixelBuffer, bright: Bool, vivid: Bool = false) async throws -> (rgb: [Double], a: Double) {
-    let r = try #require(GlowRenderer(washSigma: 16, spillSigma: 8))
-    r.options = GlowRenderer.Options(brightColour: bright, vividColour: vivid)
-    let probe = GlowProbe()
-    probe.update(frame)
-    let tile = CGRect(x: 100, y: 120, width: 100, height: 56)
-    let grown = { (s: Double) in tile.insetBy(dx: -tile.width * (s - 1) / 2, dy: -tile.height * (s - 1) / 2) }
-    let item = GlowRenderer.Item(frame: frame, wash: grown(2.2), spill: grown(1.3), tile: tile, sides: [.top],
-                                 meanL: probe.meanL)
-    let surface: IOSurface = await withCheckedContinuation { done in
-        r.render([item], size: CGSize(width: 300, height: 300)) { done.resume(returning: $0) }
-    }
-    surface.lock(options: .readOnly, seed: nil)
-    defer { surface.unlock(options: .readOnly, seed: nil) }
-    let p = (surface.baseAddress + (299 - 196) * surface.bytesPerRow).assumingMemoryBound(to: UInt8.self) + 150 * 4
-    let a = max(Double(p[3]), 1)
-    return ([Double(p[2]) / a, Double(p[1]) / a, Double(p[0]) / a], Double(p[3]) / 255)
-}
-
-@MainActor @Test func aBlackEdgeTakesTheColourWithin() async throws {
-    // the top third black, red below: the glow above the tile comes mostly from the black rows
-    let frame = banded { y in y < 12 ? (16, 128, 128) : (63, 102, 240) }
-    let off = try await above(frame, bright: false), on = try await above(frame, bright: true)
-    #expect(on.rgb[0] > 0.4 && on.rgb[0] > 2 * max(on.rgb[1], on.rgb[2]), "red with bright colour: \(on)")
-    #expect(on.rgb[0] > 1.5 * off.rgb[0], "redder than without: \(on) vs \(off)")
-    #expect(abs(on.a - off.a) < 0.02, "strength still follows coverage: \(on.a) vs \(off.a)")
-}
-
-@MainActor @Test func aDarkTileStaysDim() async throws {
-    let frame = banded { _ in (26, 122, 138) }
-    let off = try await above(frame, bright: false), on = try await above(frame, bright: true)
-    let lum = { (c: [Double]) in 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] }
-    #expect(lum(on.rgb) < lum(off.rgb) + 0.02, "\(on) vs \(off)")
-    #expect(lum(on.rgb) < 0.15, "\(on)")
-}
-
-@MainActor @Test func aSmallRedAreaInAGreyBandLeads() async throws {
-    // a grey frame, as a game's HUD, with a red patch an eighth of the band's width at its centre
-    let frame = patterned { x, y in y < 12 && (28..<36).contains(x) ? (63, 102, 240) : (110, 124, 132) }
-    let bright = try await above(frame, bright: true), vivid = try await above(frame, bright: false, vivid: true)
-    #expect(vivid.rgb[0] > 1.6 * max(vivid.rgb[1], vivid.rgb[2]), "clearly red with vivid colour: \(vivid)")
-    let saturation = { (c: [Double]) in (c.max()! - c.min()!) / max(c.max()!, 1e-3) }
-    #expect(saturation(vivid.rgb) > saturation(bright.rgb) + 0.1, "more vivid than bright colour: \(vivid) vs \(bright)")
-    #expect(abs(vivid.a - bright.a) < 0.02, "strength still follows coverage: \(vivid.a) vs \(bright.a)")
-}
-
-@MainActor @Test func aGreyBandWithNothingVividKeepsItsColour() async throws {
-    let frame = banded { _ in (110, 124, 132) }
-    let bright = try await above(frame, bright: true), vivid = try await above(frame, bright: false, vivid: true)
-    #expect(zip(vivid.rgb, bright.rgb).allSatisfy { abs($0 - $1) < 0.03 }, "\(vivid) vs \(bright)")
 }

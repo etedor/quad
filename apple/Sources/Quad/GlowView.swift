@@ -10,11 +10,6 @@ final class GlowFeed {
     weak var view: GlowNSView?
 }
 
-/// The glow's trial options; the playground's Glow menu sets them, and the app keeps the defaults.
-enum GlowSettings {
-    static var options = GlowRenderer.Options()
-}
-
 /// The ambient glow behind the tiles, redrawn whenever a lit tile has a new frame.
 struct GlowView: NSViewRepresentable {
     let feed: GlowFeed
@@ -86,22 +81,14 @@ final class GlowNSView: NSView {
         }
         guard fresh else { return }
         let size = feed.size
-        let options = GlowSettings.options
-        renderer.options = options
-        let probing = options.activeArea || options.brightColour
         let items = feed.lit.compactMap { t, f, sides -> GlowRenderer.Item? in
             guard let frame = t.lastFrame else { return nil }
             let r = GlowGeometry.rects(for: f, in: size)
-            var probe: GlowProbe?
-            if probing {
-                probe = probes[t.slot] ?? GlowProbe()
-                probes[t.slot] = probe
-                probe?.update(frame)
-            }
+            let probe = probes[t.slot] ?? GlowProbe()
+            probes[t.slot] = probe
+            probe.update(frame)
             return GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill,
-                                     tile: GlowGeometry.onCanvas(f, in: size), sides: sides,
-                                     active: probe?.active ?? CGRect(x: 0, y: 0, width: 1, height: 1),
-                                     meanL: probe?.meanL)
+                                     tile: GlowGeometry.onCanvas(f, in: size), sides: sides, active: probe.active)
         }
         renderer.render(items, size: GlowGeometry.canvas(for: size)) { [weak self] surface in
             CATransaction.begin()

@@ -21,44 +21,20 @@ public final class GlowRenderer {
         public let tile: CGRect
         /// The tile's sides that face a strip (GlowGeometry.edges); past the others it gives no light.
         public let sides: Set<GlowGeometry.Side>
-        /// The active picture inside any bars, in texture coordinates (GlowProbe); used with
-        /// `Options.activeArea`.
+        /// The active picture inside any bars, in texture coordinates (GlowProbe): its edge is the
+        /// edge the glow starts from.
         public let active: CGRect
-        /// The frame's mean Oklab lightness (GlowProbe); with `Options.brightColour`, the glow is
-        /// no lighter than this or the picture's own edge.
-        public let meanL: Float?
 
         public init(frame: CVPixelBuffer, wash: CGRect, spill: CGRect, tile: CGRect, sides: Set<GlowGeometry.Side>,
-                    active: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1), meanL: Float? = nil) {
+                    active: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) {
             self.frame = frame
             self.wash = wash
             self.spill = spill
             self.tile = tile
             self.sides = sides
             self.active = active
-            self.meanL = meanL
         }
     }
-
-    /// Trial changes to the look, off by default.
-    public struct Options: Equatable {
-        /// Draws only the active picture, so bars inside the stream don't darken the glow's edge.
-        public var activeArea = false
-        /// Weights each pixel's colour by its lightness and chroma, so a dark edge takes its colour
-        /// from the picture nearby; the glow's strength still follows the picture's coverage.
-        public var brightColour = false
-        /// Weights colour by chroma far more strongly, so grey and near-grey count for little
-        /// and vivid pixels lead; where none are vivid, Bright Colour's weights take over.
-        public var vividColour = false
-
-        public init(activeArea: Bool = false, brightColour: Bool = false, vividColour: Bool = false) {
-            self.activeArea = activeArea
-            self.brightColour = brightColour
-            self.vividColour = vividColour
-        }
-    }
-
-    public var options = Options()
 
     private let device: MTLDevice
     private let queue: MTLCommandQueue
@@ -78,7 +54,7 @@ public final class GlowRenderer {
     private struct Canvases {
         let size: CGSize
         let wash, spill, washOut, spillOut: MTLTexture
-        // each picture's weighted chroma, for the perceptual mix, and its colour weight
+        // each picture's weighted chroma, for the perceptual mix
         let washChroma, spillChroma, washChromaOut, spillChromaOut: MTLTexture
     }
 
@@ -105,7 +81,7 @@ public final class GlowRenderer {
             return try? device.makeRenderPipelineState(descriptor: d)
         }
         // pictures add up, so where two tiles' pictures overlap the glow takes the mean of both
-        guard let cache = c, let picture = pipe("placed", "picture", [.rgba16Float, .rg16Float], adding: true),
+        guard let cache = c, let picture = pipe("placed", "picture", [.rgba16Float, .r16Float], adding: true),
               let compose = pipe("full", "compose", [.bgra8Unorm]) else { return nil }
         self.device = device
         self.queue = queue
@@ -153,7 +129,7 @@ public final class GlowRenderer {
             for (y, cbcr, item) in planes {
                 let r = item[keyPath: rect], t = item.tile
                 func emits(_ side: GlowGeometry.Side) -> Float { item.sides.contains(side) ? 1 : 0 }
-                let a = options.activeArea ? item.active : CGRect(x: 0, y: 0, width: 1, height: 1)
+                let a = item.active
                 var q = Quad(
                     box: SIMD4(Float(r.minX), Float(r.minY), Float(r.maxX), Float(r.maxY)),
                     tile: SIMD4(Float(t.minX), Float(t.minY), Float(t.maxX), Float(t.maxY)),
@@ -162,7 +138,6 @@ public final class GlowRenderer {
                     // the falloff and the feather past an unlit side follow the canvas's blur
                     opts: SIMD4(sigma, sigma, Float(size.width), Float(size.height)),
                     active: SIMD4(Float(a.minX), Float(a.minY), Float(a.maxX), Float(a.maxY)),
-                    bright: SIMD4(options.brightColour ? 1 : 0, item.meanL ?? 1, options.vividColour ? 1 : 0, 0),
                     step: SIMD2(Float(a.width / (4 * max(r.width, 1))), Float(a.height / (4 * max(r.height, 1))))
                 )
                 enc.setVertexBytes(&q, length: MemoryLayout<Quad>.stride, index: 0)
@@ -213,7 +188,7 @@ public final class GlowRenderer {
         d.usage = [.renderTarget, .shaderRead, .shaderWrite]
         d.storageMode = .private
         let one = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rg16Float, width: Int(size.width), height: Int(size.height), mipmapped: false
+            pixelFormat: .r16Float, width: Int(size.width), height: Int(size.height), mipmapped: false
         )
         one.usage = d.usage
         one.storageMode = .private
@@ -245,15 +220,14 @@ public final class GlowRenderer {
     }
 
     /// One picture on a canvas, in canvas pixels, y up. opts: falloff sigma, feather past an
-    /// unlit side, canvas width and height. active: the picture's part to draw, in texture
-    /// coordinates. bright: bright colour on, the frame's mean lightness, vivid colour on.
+    /// unlit side, canvas width and height. active: the part of the picture drawn, in texture
+    /// coordinates.
     private struct Quad {
         var box: SIMD4<Float>
         var tile: SIMD4<Float>
         var emit: SIMD4<Float>
         var opts: SIMD4<Float>
         var active: SIMD4<Float>
-        var bright: SIMD4<Float>
         var step: SIMD2<Float>
     }
 
@@ -263,7 +237,7 @@ public final class GlowRenderer {
     private static let shaders = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Quad { float4 box; float4 tile; float4 emit; float4 opts; float4 active; float4 bright; float2 step; };
+    struct Quad { float4 box; float4 tile; float4 emit; float4 opts; float4 active; float2 step; };
     struct VOut { float4 pos [[position]]; float2 uv; float2 p; };
     // "quad" is reserved in Metal
     vertex VOut placed(uint vid [[vertex_id]], constant Quad& q [[buffer(0)]]) {
@@ -301,10 +275,7 @@ public final class GlowRenderer {
                       -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
                       -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s);
     }
-    // colour: Oklab times colour weight times coverage, and coverage. chroma: chroma times colour
-    // weight times coverage, and colour weight times coverage. Without bright colour the colour
-    // weight is one
-    struct Picture { float4 colour [[color(0)]]; float2 chroma [[color(1)]]; };
+    struct Picture { float4 colour [[color(0)]]; float chroma [[color(1)]]; };
     // a picture's weight fades as a Gaussian in the distance from the tile, and out past each side
     // that faces no strip, over the canvas's blur sigma, so the blur leaves no hard line. The fade
     // covers only the side's own span, where a neighbour or the view's edge lies: beside the
@@ -324,48 +295,12 @@ public final class GlowRenderer {
         if (q.emit.z < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.x - p.x) * inY;
         if (q.emit.w < 0.5) w *= 1 - smoothstep(0.0, f, p.x - q.tile.z) * inY;
         float2 uv = mix(q.active.xy, q.active.zw, in.uv);
-        if (q.bright.x < 0.5 && q.bright.z < 0.5) {
-            float3 sum = 0;
-            for (int i = 0; i < 4; i++)
-                for (int j = 0; j < 4; j++)
-                    sum += toLinear(saturate(rgb(y, c, s, uv + (float2(i, j) - 1.5) * q.step)));
-            float3 lab = toOklab(sum / 16);
-            return { float4(lab * w, w), float2(length(lab.yz), 1) * w };
-        }
-        // each tap's say in the colour: dark taps almost none, vivid ones more. The weight travels
-        // through the blur in its own channel, so the colour there is the weighted mean, pulled
-        // from lit picture nearby, while coverage alone sets the glow's strength
-        float3 lin = 0, labSum = 0;
-        float chromaSum = 0, weight = 0;
+        float3 sum = 0;
         for (int i = 0; i < 4; i++)
-            for (int j = 0; j < 4; j++) {
-                float3 t = toLinear(saturate(rgb(y, c, s, uv + (float2(i, j) - 1.5) * q.step)));
-                float3 lab = toOklab(t);
-                float chroma = length(lab.yz);
-                float lit = smoothstep(0.02, 0.15, lab.x);
-                float k = 0.02 + lit * (1 + chroma);
-                // vivid: grey barely counts; a twentieth of the bright weight keeps a band with
-                // nothing vivid in it on its bright colour rather than noise
-                if (q.bright.z > 0.5) {
-                    float v = smoothstep(0.02, 0.12, chroma);
-                    k = lit * v * v + 0.05 * k;
-                }
-                lin += t;
-                labSum += lab * k;
-                chromaSum += chroma * k;
-                weight += k;
-            }
-        float3 lab = labSum / weight;
-        float chroma = chromaSum / weight;
-        // no lighter than the frame's mean or this part of it, so a dark scene stays dim, tinted
-        float cap = max(toOklab(lin / 16).x, q.bright.y);
-        if (lab.x > cap) {
-            float r = cap / lab.x;
-            lab *= r;
-            chroma *= r;
-        }
-        float k = weight / 16;
-        return { float4(lab * k * w, w), float2(chroma, 1) * k * w };
+            for (int j = 0; j < 4; j++)
+                sum += toLinear(saturate(rgb(y, c, s, uv + (float2(i, j) - 1.5) * q.step)));
+        float3 lab = toOklab(sum / 16);
+        return { float4(lab * w, w), length(lab.yz) * w };
     }
     vertex VOut full(uint vid [[vertex_id]]) {
         float2 c = float2(vid & 1, vid >> 1);
@@ -375,17 +310,16 @@ public final class GlowRenderer {
         o.p = 0;
         return o;
     }
-    // summed weighted Oklab pictures in, premultiplied sRGB out: alpha sums the coverage, which
-    // tops out at one where pictures overlap, and the chroma texture's second channel sums the
-    // colour weights, so rgb over it is the weighted mean. The mean's
+    // summed weighted Oklab pictures in, premultiplied sRGB out: alpha sums the weights, so
+    // rgb / a is the weighted mean, and coverage tops out at one where they overlap. The mean's
     // chroma goes back toward the pictures' mean chroma as far as their hues agree: similar hues
     // keep their vividness, while near-opposite ones, whose mean hue is unstable, settle to a
     // soft neutral instead of a vivid, unrelated hue
-    static float4 encode(float4 p, float2 chroma) {
-        if (p.a <= 0 || chroma.y <= 0) return 0;
+    static float4 encode(float4 p, float chroma) {
+        if (p.a <= 0) return 0;
         float a = min(p.a, 1.0);
-        float3 lab = p.rgb / chroma.y;
-        float hue = length(lab.yz), mean = chroma.x / chroma.y;
+        float3 lab = p.rgb / p.a;
+        float hue = length(lab.yz), mean = chroma / p.a;
         float agree = mean > 1e-4 ? saturate(hue / mean) : 1;
         float want = mix(hue, mean, agree * agree);
         if (hue > 1e-4) lab.yz *= want / hue;
@@ -395,8 +329,8 @@ public final class GlowRenderer {
                             texture2d<float> spill [[texture(1)]], texture2d<float> washChroma [[texture(2)]],
                             texture2d<float> spillChroma [[texture(3)]]) {
         constexpr sampler s(filter::linear);
-        float4 w = encode(wash.sample(s, in.uv), washChroma.sample(s, in.uv).rg) * 0.32;
-        float4 p = encode(spill.sample(s, in.uv), spillChroma.sample(s, in.uv).rg) * 0.64;
+        float4 w = encode(wash.sample(s, in.uv), washChroma.sample(s, in.uv).r) * 0.32;
+        float4 p = encode(spill.sample(s, in.uv), spillChroma.sample(s, in.uv).r) * 0.64;
         return p + w * (1 - p.a);
     }
     """

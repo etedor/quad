@@ -2,13 +2,11 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 
-/// A tile's picture as the glow sees it, read from a small copy of its frame about once a second:
-/// the active picture inside any letterbox or pillarbox bars, and the mean lightness.
+/// The active picture inside any letterbox or pillarbox bars in a tile's stream, read from a small
+/// copy of its frame about once a second.
 public final class GlowProbe {
     /// The active picture in texture coordinates (0–1, y down); the whole frame until bars are seen.
     public private(set) var active = CGRect(x: 0, y: 0, width: 1, height: 1)
-    /// The frame's mean Oklab lightness, 0–1; nil before the first read.
-    public private(set) var meanL: Float?
     private var tracker = ActiveAreaTracker()
     private var last: Date?
 
@@ -19,7 +17,6 @@ public final class GlowProbe {
         if let last, now.timeIntervalSince(last) < every { return }
         last = now
         guard let grid = LumaGrid(frame) else { return }
-        meanL = grid.meanL
         active = tracker.update(ActiveArea.detect(grid))
     }
 }
@@ -61,15 +58,6 @@ public struct LumaGrid {
     }
 
     subscript(x x: Int, y y: Int) -> Float { values[y * width + x] }
-
-    /// The mean Oklab lightness: for a grey, L is the cube root of linear luminance.
-    var meanL: Float {
-        let total = values.reduce(Float(0)) { s, v in
-            let lin = v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
-            return s + cbrt(lin)
-        }
-        return total / Float(values.count)
-    }
 }
 
 public enum ActiveArea {
