@@ -10,12 +10,6 @@ struct PlaygroundApp: App {
     @State private var client = WallClient(base: ServerURL.fallback)
     @State private var tiles = WallModel.slots.map { TileModel(slot: $0, base: ServerURL.fallback) }
 
-    @State private var audio = TileAudio.separate
-
-    init() {
-        TileAudioSetting.shared.place = .separate
-    }
-
     var body: some Scene {
         Window("Quad Playground", id: "wall") {
             WallView(model: model, client: client, tiles: tiles)
@@ -23,17 +17,6 @@ struct PlaygroundApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 720)
         .defaultLaunchBehavior(.presented)
-        // Listen or Mute beside each tile's label, on trial: its own glass, or joined to the label's
-        .commands {
-            CommandMenu("Tile Audio") {
-                Picker("Tile Audio", selection: Binding(get: { audio }, set: { audio = $0; TileAudioSetting.shared.place = $0 })) {
-                    Text("In the Menu").tag(TileAudio.menu)
-                    Text("Separate Button").tag(TileAudio.separate)
-                    Text("Joined Button").tag(TileAudio.joined)
-                }
-                .pickerStyle(.inline)
-            }
-        }
     }
 }
 

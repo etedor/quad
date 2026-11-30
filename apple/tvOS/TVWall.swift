@@ -19,11 +19,9 @@ struct TVWall: View {
     private static let idleHide = 3.0
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
-    /// The control with focus: 0 Layouts, 1-4 the tile labels, 5 Speaker, 6 Server, 11-14 the
-    /// tiles' Listen buttons, and `wake` while the controls hide.
+    /// The control with focus: 0 Layouts, 1-4 the tile labels, 5 Speaker, 6 Server, and `wake`
+    /// while the controls hide.
     @FocusState private var barItem: Int?
-    @State private var labelHeight: [Int: CGFloat] = [:]
-    @State private var lastInTile: [Int: Int] = [:]
     @State private var lastBarItem = 1
     private static let wake = -1
 
@@ -43,26 +41,17 @@ struct TVWall: View {
                     ForEach(model.placements.map(\.slot), id: \.self) { n in
                         VideoView(player: tiles[n - 1].player)
                             .overlay(alignment: .topLeading) {
-                                HStack(alignment: .top, spacing: 16) {
-                                    tileMenu(n)
-                                        .focused($barItem, equals: n)
-                                        .accessibilityIdentifier("label-\(n)")
-                                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { labelHeight[n] = $0 }
-                                    listenButton(n)
-                                        .focused($barItem, equals: 10 + n)
-                                        .accessibilityIdentifier("listen")
-                                }
-                                .padding(24)
-                                // the tile's focus section spans its width, so a swipe up from the
-                                // bar enters the tile above even when its label isn't straight
-                                // above the focused button
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .focusSection()
-                                // entering a tile, focus returns to its item focused last, the label
-                                // at first, rather than to whichever is nearer
-                                .defaultFocus($barItem, lastInTile[n] ?? n, priority: .userInitiated)
-                                .opacity(controlsVisible ? 1 : 0)
-                                .disabled(!controlsVisible)
+                                tileMenu(n)
+                                    .focused($barItem, equals: n)
+                                    .accessibilityIdentifier("label-\(n)")
+                                    .padding(24)
+                                    // the label's focus section spans its tile's width, so a swipe
+                                    // up from the bar enters the tile above even when its label
+                                    // isn't straight above the focused button
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .focusSection()
+                                    .opacity(controlsVisible ? 1 : 0)
+                                    .disabled(!controlsVisible)
                             }
                             .layoutValue(key: SlotKey.self, value: n)
                     }
@@ -104,10 +93,7 @@ struct TVWall: View {
             barItem = on ? lastBarItem : Self.wake
         }
         .onChange(of: barItem) { _, item in
-            if let item, item != Self.wake {
-                lastBarItem = item
-                if (1...4).contains(item % 10) { lastInTile[item % 10] = item }
-            }
+            if let item, item != Self.wake { lastBarItem = item }
             // only a move within the shown bar is the viewer's; focus that the system settles on
             // while the bar hides isn't
             if controlsVisible { reveal() }
@@ -178,23 +164,14 @@ struct TVWall: View {
         .labelStyle(.iconOnly)
     }
 
-    /// Listen on a tile that isn't heard, Mute on the one that is; as tall as its label.
-    private func listenButton(_ n: Int) -> some View {
-        let heard = model.audible == n
-        let title = heard ? "Mute" : "Listen"
-        return Button { model.chooseAudio(n) } label: {
-            TVListenGlyph(symbol: heard ? "speaker.wave.2.fill" : "speaker.slash", side: labelHeight[n] ?? 60)
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(title)
-    }
-
-    /// A tile's menu: its stream, Lock or Unlock, and Swap with More inside.
+    /// A tile's menu: its stream, Listen or Mute, Lock or Unlock, and Swap with More inside.
     private func tileMenu(_ n: Int) -> some View {
         let me = WallState.entry(for: n, in: client.state)
+        let audio = model.audioItem(for: n)
         let lock = WallState.lockItem(for: n, in: client.state)
         return Menu {
             Section(me.subtitle.map { "\(me.title) · \($0)" } ?? me.title) {
+                Button { model.chooseAudio(n) } label: { Label(audio.title, systemImage: audio.symbol) }
                 Button { lock.action.map(client.send) } label: { Label(lock.title, systemImage: lock.symbol) }
                     .disabled(lock.action == nil)
                 Menu {
@@ -204,7 +181,7 @@ struct TVWall: View {
                 }
             }
         } label: {
-            TVTileLabel(entry: me)
+            TVTileLabel(entry: me, heard: model.audible == n)
         }
         // borderless: focus lifts and brightens the label alone, with no platter or outline
         .buttonStyle(.borderless)
@@ -234,7 +211,7 @@ struct TVWall: View {
     }
 
     private func stepBack() {
-        if let item = barItem, (1...4).contains(item) || (11...14).contains(item) {
+        if let item = barItem, (1...4).contains(item) {
             barItem = 0
             reveal()
         } else {
@@ -261,16 +238,20 @@ struct TVWall: View {
     }
 }
 
-/// A tile's number, streamer and category.
+/// A tile's number, streamer and category, and a speaker mark on the tile heard.
 struct TVTileLabel: View {
     let entry: WallState.SwapEntry
+    let heard: Bool
     @Environment(\.isFocused) private var focused
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: "\(entry.tile).circle.fill")
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.title).fontWeight(.semibold)
+                HStack(spacing: 10) {
+                    Text(entry.title).fontWeight(.semibold)
+                    if heard { Image(systemName: "speaker.wave.2.fill") }
+                }
                 if let sub = entry.subtitle {
                     Text(sub).foregroundStyle(.secondary)
                 }
@@ -287,23 +268,6 @@ struct TVTileLabel: View {
         .scaleEffect(focused ? 1.12 : 1, anchor: .topLeading)
         .animation(.easeOut(duration: 0.15), value: focused)
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// A Listen button's symbol in a circle of the label's material, with the label's focus look.
-struct TVListenGlyph: View {
-    let symbol: String
-    let side: CGFloat
-    @Environment(\.isFocused) private var focused
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.callout)
-            .frame(width: side, height: side)
-            .background(focused ? AnyShapeStyle(.thickMaterial) : AnyShapeStyle(.regularMaterial), in: .circle)
-            .environment(\.colorScheme, focused ? .light : .dark)
-            .scaleEffect(focused ? 1.12 : 1)
-            .animation(.easeOut(duration: 0.15), value: focused)
     }
 }
 
