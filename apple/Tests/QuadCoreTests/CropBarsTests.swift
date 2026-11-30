@@ -119,3 +119,72 @@ private func emitters(_ active: [Int: CGRect]) -> [Int: (picture: CGRect, sides:
     #expect(bar > 30, "the cropped bar glows: \(bar)")
     #expect(beyond < bar * 4 / 10, "the neighbour's slot gets little: \(beyond) vs \(bar)")
 }
+
+private func pixels(_ x: Double, _ y: Double, _ w: Double, _ h: Double, in size: CGSize) -> CGRect {
+    CGRect(x: x / size.width, y: y / size.height, width: w / size.width, height: h / size.height)
+}
+
+private func near(_ a: CGRect, _ b: CGRect) -> Bool {
+    abs(a.minX - b.minX) < 1e-9 && abs(a.minY - b.minY) < 1e-9 && abs(a.width - b.width) < 1e-9 && abs(a.height - b.height) < 1e-9
+}
+
+@Test func bobRossSnapsToExactlyFourByThree() {
+    // 1280×720; cropdetect finds the picture at 964×720 from x 158, a soft edge of 2 px a side
+    let hd = CGSize(width: 1280, height: 720)
+    let r = ActiveArea.snap(pixels(158, 0, 964, 720, in: hd), aspect: 16.0 / 9)
+    #expect(near(r, pixels(160, 0, 960, 720, in: hd)), "\(r)")
+}
+
+@Test func sixteenByNineContentIsNotCropped() {
+    #expect(ActiveArea.snap(ActiveAreas.whole, aspect: 16.0 / 9) == ActiveAreas.whole)
+}
+
+@Test func aScopeMovieSnapsToTwoThirtyNine() {
+    // 2.39:1 in 1920×1080: 803 rows of picture, one row of soft edge
+    let fhd = CGSize(width: 1920, height: 1080)
+    let r = ActiveArea.snap(pixels(0, 138, 1920, 804, in: fhd), aspect: 16.0 / 9)
+    let h = 1920 / 2.39
+    #expect(near(r, pixels(0, (1080 - h) / 2, 1920, h, in: fhd)), "\(r)")
+}
+
+@Test func anOddShapeIsNotCropped() {
+    let fhd = CGSize(width: 1920, height: 1080)
+    #expect(ActiveArea.snap(pixels(150, 0, 1620, 1080, in: fhd), aspect: 16.0 / 9) == ActiveAreas.whole)
+}
+
+@Test func aSlightlyOffCentrePictureIsCentred() {
+    let hd = CGSize(width: 1280, height: 720)
+    let r = ActiveArea.snap(pixels(164, 0, 960, 720, in: hd), aspect: 16.0 / 9)
+    #expect(near(r, pixels(160, 0, 960, 720, in: hd)), "\(r)")
+}
+
+@Test func aPictureWellOffCentreKeepsItsCentre() {
+    let hd = CGSize(width: 1280, height: 720)
+    let r = ActiveArea.snap(pixels(200, 0, 962, 720, in: hd), aspect: 16.0 / 9)
+    #expect(near(r, pixels(201, 0, 960, 720, in: hd)), "\(r)")
+}
+
+@Test func aBobRossFrameCropsToExactlyFourByThree() {
+    // 1280×720 with black bars, a 2 px soft edge each side of a textured 4:3 picture at x 158
+    var buf: CVPixelBuffer?
+    CVPixelBufferCreate(nil, 1280, 720, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, nil, &buf)
+    let frame = buf!
+    CVPixelBufferLockBaseAddress(frame, [])
+    for plane in 0..<2 {
+        let base = CVPixelBufferGetBaseAddressOfPlane(frame, plane)!.assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(frame, plane)
+        for y in 0..<CVPixelBufferGetHeightOfPlane(frame, plane) {
+            for x in 0..<stride {
+                guard plane == 0 else { base[y * stride + x] = 128; continue }
+                let inside = (158..<1122).contains(x), soft = (158..<160).contains(x) || (1120..<1122).contains(x)
+                base[y * stride + x] = !inside ? 16 : soft ? 40 : 90 + UInt8((x * 13 + y * 7) % 60)
+            }
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(frame, [])
+    let areas = ActiveAreas()
+    areas.snaps = true
+    for i in 0..<3 { areas.read(1, frame: frame, now: Date(timeIntervalSince1970: Double(i))) }
+    let r = try! #require(areas.rects[1])
+    #expect(near(r, pixels(160, 0, 960, 720, in: CGSize(width: 1280, height: 720))), "\(r)")
+}

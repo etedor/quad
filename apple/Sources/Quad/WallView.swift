@@ -124,6 +124,7 @@ struct WallView: View {
         feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame, sides[$0.slot] ?? []) }
         feed.shown = model.placements.map { (tiles[$0.slot - 1], $0.frame) }
         feed.cropBars = video.cropBars
+        feed.areas.snaps = video.cropBars
         feed.view?.relayout()
     }
 
