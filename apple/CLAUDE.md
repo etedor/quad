@@ -1,13 +1,13 @@
 # Apple client
 
-SwiftUI apps for macOS 26 (`Quad.app`) and tvOS 26, on a platform-neutral core; iOS later.
+SwiftUI apps for macOS 26 (`Quad.app`), tvOS 26 and iOS 26, on a platform-neutral core.
 
 ## Layout
 
 - `Sources/QuadCore/`: `WallModel` (audio, layout choice), `WallState` (API payload, candidates, tile↔slot mapping, action bodies), `WallClient` (live events and actions), `TileModel` (one AVPlayer per slot), `GlowRenderer` (Metal glow). No AppKit or UIKit imports.
 - `Sources/Quad/`: the SwiftUI app, views and macOS-only parts.
 - `Sources/Zones/`: the layout engine. `zones-sweep` checks its rules.
-- `tvOS/`: the tvOS app (Apple TV); `project.yml` generates its Xcode project with XcodeGen (the .xcodeproj is not in git).
+- `tvOS/`: the tvOS app (Apple TV). `iOS/`: the iOS app (iPhone, iPad). `UIKitShared/`: the glow host, video view and server settings both use. `project.yml` generates their Xcode project with XcodeGen (the .xcodeproj is not in git).
 - `bench/`: the memory and CPU benchmark.
 
 ## Build and test
@@ -19,6 +19,8 @@ swift test --filter QuadCoreTests      # unit tests
 make sweep                                 # layout engine invariants
 make playground                            # build/QuadPlayground.app: the bar and labels on mock state
 make tv-install QUAD_TEAM=8VL6X88U37       # tvOS: XcodeGen project, sign, install and launch on the Apple TV (TV_ID); free team, 7-day profile
+make ios-install QUAD_TEAM=8VL6X88U37 IOS_ID=00008150-001642C61100401C  # iOS: the same on the owner's iPhone "Pine"
+make tv-test / make ios-test               # UI tests in the simulator; the tvOS simulator beeps (navigation clicks), so run it only when needed
 make bench                                 # memory/CPU benchmark; launches the app
 ```
 
