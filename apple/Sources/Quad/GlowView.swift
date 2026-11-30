@@ -104,20 +104,15 @@ final class GlowNSView: NSView {
         guard fresh else { return }
         let size = feed.size
         let now = Date()
-        var items: [GlowRenderer.Item] = []
-        // each cropped tile's bars glow with its own light alone, handing over to the wall's past
-        // its slot
-        var own: [(item: Int, slot: CGRect)] = []
-        for (t, f, sides, slot) in lit {
-            guard let frame = t.lastFrame else { continue }
+        let items = lit.compactMap { t, f, sides, slot -> GlowRenderer.Item? in
+            guard let frame = t.lastFrame else { return nil }
             let r = GlowGeometry.rects(for: f, in: size)
-            if feed.cropBars, let s = slot?.0, f != s { own.append((items.count, GlowGeometry.onCanvas(s, in: size))) }
-            items.append(GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill,
-                                           tile: GlowGeometry.onCanvas(f, in: size), sides: sides,
-                                           active: feed.areas.current(t.slot, at: now),
-                                           slot: slot.map { (GlowGeometry.onCanvas($0.0, in: size), $0.1) }))
+            return GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill,
+                                     tile: GlowGeometry.onCanvas(f, in: size), sides: sides,
+                                     active: feed.areas.current(t.slot, at: now),
+                                     slot: slot.map { (GlowGeometry.onCanvas($0.0, in: size), $0.1) })
         }
-        renderer.render(items, size: GlowGeometry.canvas(for: size), own: own) { [weak self] surface in
+        renderer.render(items, size: GlowGeometry.canvas(for: size)) { [weak self] surface in
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             self?.glowLayer.contents = surface
