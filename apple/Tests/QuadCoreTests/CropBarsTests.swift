@@ -307,3 +307,30 @@ private func colour(_ s: IOSurface, at p: CGPoint, origin: CGPoint) -> (rgb: [Do
         #expect(c.rgb[other] < 0.05, "tile \(i + 1)'s bar holds none of its neighbour's colour: \(c)")
     }
 }
+
+@MainActor @Test func aCroppedTilesGlowFallsOffAsOneAcrossItsSlotBorder() async throws {
+    // one 4:3 picture in a slot with strips left and right: its own glow in the bar, the wall's
+    // in the strip, sampled from the picture's right edge out past the slot's
+    let size = CGSize(width: 1600, height: 360)
+    let slot = CGRect(x: 480, y: 0, width: 640, height: 360), picture = GlowGeometry.cropped(slot, active: pillarbox)
+    let frame = solid(y: 63, cb: 102, cr: 240)
+    func blur() throws -> GlowRenderer {
+        try #require(GlowRenderer(washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
+                                  spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)))
+    }
+    let e = GlowGeometry.emitters([(slot: 1, frame: slot, active: pillarbox)], in: size)[0]
+    let r = GlowGeometry.rects(for: e.picture, in: size)
+    let item = GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill, tile: GlowGeometry.onCanvas(e.picture, in: size),
+                                 sides: e.sides, active: pillarbox, slot: (GlowGeometry.onCanvas(e.frame, in: size), e.slotSides))
+    let wall = await render(try blur(), [item], GlowGeometry.canvas(for: size))
+    let g = try #require(GlowGeometry.barGlow(slot: slot, picture: picture))
+    let own = await render(try blur(), [GlowRenderer.Item(frame: frame, wash: g.wash, spill: g.spill, tile: g.tile, sides: g.sides, active: pillarbox)], g.canvas)
+    // the bar as shown, before its dimming, then the strip
+    let line = stride(from: picture.maxX, to: slot.maxX, by: 10).map { colour(own, at: CGPoint(x: $0, y: 180), origin: slot.origin).a }
+        + stride(from: slot.maxX, through: slot.maxX + 200, by: 10).map { colour(wall, at: CGPoint(x: $0, y: 180), origin: .zero).a }
+    #expect(zip(line, line.dropFirst()).allSatisfy { $1 <= $0 + 0.005 }, "the glow falls off outward: \(line)")
+    let steps = zip(line, line.dropFirst()).map { $0 - $1 }
+    let border = (slot.maxX - picture.maxX) / 10
+    #expect(abs(steps[Int(border) - 1]) < 2 * steps.dropFirst(Int(border) - 3).prefix(5).filter { $0 >= 0 }.max()!,
+            "no step where the bar meets the strip: \(line)")
+}
