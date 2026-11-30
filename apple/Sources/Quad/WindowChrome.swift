@@ -5,25 +5,45 @@ import SwiftUI
 struct WindowChrome: NSViewRepresentable {
     var controlsVisible: Bool
     var onButtonsFrame: ((CGRect) -> Void)?
+    /// Whether any of the window shows on screen: false while it is miniaturised, hidden, covered,
+    /// on another Space or closed.
+    var onVisible: ((Bool) -> Void)?
 
     func makeNSView(context _: Context) -> ChromeView {
         let view = ChromeView()
         view.onButtonsFrame = onButtonsFrame
+        view.onVisible = onVisible
         return view
     }
 
     func updateNSView(_ view: ChromeView, context _: Context) {
         view.setButtons(visible: controlsVisible)
         view.onButtonsFrame = onButtonsFrame
+        view.onVisible = onVisible
     }
 }
 
 final class ChromeView: NSView {
     private var configured = false
     var onButtonsFrame: ((CGRect) -> Void)?
+    var onVisible: ((Bool) -> Void)?
+    private var watchers: [NSObjectProtocol] = []
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        watchers.forEach(NotificationCenter.default.removeObserver)
+        watchers = []
+        if let window {
+            let center = NotificationCenter.default
+            watchers = [
+                center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                    self?.onVisible?(window?.occlusionState.contains(.visible) ?? false)
+                },
+                center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                    self?.onVisible?(false)
+                },
+            ]
+        }
         guard let window, !configured else { return }
         configured = true
         // the benchmark needs the same window every run, and SwiftUI's defaultSize yields to a

@@ -117,6 +117,7 @@ struct TVWall: View {
             switch p {
             case .background:
                 tiles.forEach { $0.setShown(false) }
+                UIApplication.shared.isIdleTimerDisabled = false
                 feed.view?.setPaused(true)
             case .active:
                 sync()
@@ -204,6 +205,8 @@ struct TVWall: View {
             t.setShown(shown.contains(t.slot))
             t.setAudible(model.audible == t.slot)
         }
+        // playback alone doesn't keep the Apple TV from its screensaver
+        UIApplication.shared.isIdleTimerDisabled = phase == .active && !shown.isEmpty
         feed.size = model.size
         let sides = Dictionary(uniqueKeysWithValues: GlowGeometry.edges(model.placements, in: model.size).map { ($0.slot, $0.sides) })
         feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame, sides[$0.slot] ?? []) }
