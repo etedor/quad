@@ -1,10 +1,23 @@
 import QuadCore
 import SwiftUI
 
+/// Crops each stream's own bars out of its tile, so the glow fills them; the playground's Video
+/// menu turns it on, and the app keeps it off.
+@Observable
+final class VideoSettings {
+    static let shared = VideoSettings()
+    var cropBars = false
+}
+
 /// What the glow draws from: the lit tiles and the view's size, kept current by WallView.
 final class GlowFeed {
     /// Each lit tile, and its sides that face a strip.
     var lit: [(tile: TileModel, frame: CGRect, sides: Set<GlowGeometry.Side>)] = []
+    /// With bars cropped, every shown tile and its slot; which of them give light follows their
+    /// active areas, so the glow works it out each frame.
+    var shown: [(tile: TileModel, frame: CGRect)] = []
+    var cropBars = false
+    let areas = ActiveAreas()
     var size: CGSize = .zero
     // SwiftUI doesn't observe the feed, so a change reaches the glow through its view directly
     weak var view: GlowNSView?
@@ -30,7 +43,6 @@ final class GlowNSView: NSView {
         spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)
     )
     private var link: CADisplayLink?
-    private var probes: [Int: GlowProbe] = [:]
 
     init(feed: GlowFeed) {
         self.feed = feed
@@ -65,15 +77,29 @@ final class GlowNSView: NSView {
         CATransaction.setDisableActions(true)
         let m = GlowGeometry.margin
         glowLayer.frame = bounds.insetBy(dx: -m, dy: -m)
-        glowLayer.isHidden = feed.lit.isEmpty
+        glowLayer.isHidden = feed.lit.isEmpty && !feed.cropBars
         CATransaction.commit()
+    }
+
+    /// What gives light this frame: each tile with its picture's frame, the sides it lights, and,
+    /// with bars cropped, its slot and the slot's sides that face a strip.
+    private func emitters() -> [(tile: TileModel, frame: CGRect, sides: Set<GlowGeometry.Side>, slot: (CGRect, Set<GlowGeometry.Side>)?)] {
+        guard feed.cropBars else { return feed.lit.map { ($0.tile, $0.frame, $0.sides, nil) } }
+        let now = Date()
+        let tiles = Dictionary(uniqueKeysWithValues: feed.shown.map { ($0.tile.slot, $0.tile) })
+        let placed = feed.shown.map { (slot: $0.tile.slot, frame: $0.frame, active: feed.areas.current($0.tile.slot, at: now)) }
+        return GlowGeometry.emitters(placed, in: feed.size).compactMap { e in
+            tiles[e.slot].map { ($0, e.picture, e.sides, (e.frame, e.slotSides)) }
+        }
     }
 
     /// Redraws the glow when any lit tile has a new frame.
     @objc private func tick() {
-        guard !feed.lit.isEmpty, let renderer else { return }
+        let lit = emitters()
+        glowLayer.isHidden = lit.isEmpty
+        guard !lit.isEmpty, let renderer else { return }
         var fresh = false
-        for (t, _, _) in feed.lit {
+        for (t, _, _, _) in lit {
             if let f = t.newFrame() {
                 t.lastFrame = f
                 fresh = true
@@ -81,14 +107,14 @@ final class GlowNSView: NSView {
         }
         guard fresh else { return }
         let size = feed.size
-        let items = feed.lit.compactMap { t, f, sides -> GlowRenderer.Item? in
+        let now = Date()
+        let items = lit.compactMap { t, f, sides, slot -> GlowRenderer.Item? in
             guard let frame = t.lastFrame else { return nil }
             let r = GlowGeometry.rects(for: f, in: size)
-            let probe = probes[t.slot] ?? GlowProbe()
-            probes[t.slot] = probe
-            probe.update(frame)
             return GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill,
-                                     tile: GlowGeometry.onCanvas(f, in: size), sides: sides, active: probe.active)
+                                     tile: GlowGeometry.onCanvas(f, in: size), sides: sides,
+                                     active: feed.areas.current(t.slot, at: now),
+                                     slot: slot.map { (GlowGeometry.onCanvas($0.0, in: size), $0.1) })
         }
         renderer.render(items, size: GlowGeometry.canvas(for: size)) { [weak self] surface in
             CATransaction.begin()

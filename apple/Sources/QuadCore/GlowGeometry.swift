@@ -55,6 +55,33 @@ public enum GlowGeometry {
         case top, bottom, left, right
     }
 
+    /// The part of a slot's frame that a stream's active picture covers, in the slot's points;
+    /// `active` is in texture coordinates.
+    public static func cropped(_ frame: CGRect, active: CGRect) -> CGRect {
+        CGRect(x: frame.minX + active.minX * frame.width, y: frame.minY + active.minY * frame.height,
+               width: active.width * frame.width, height: active.height * frame.height)
+    }
+
+    /// For the glow with each stream's bars cropped: every tile whose picture gives light, its
+    /// picture's frame, and the sides it lights. A picture lights a side with a cropped bar, into
+    /// its own slot, and a side whose slot faces a strip (`edges`), on into the strip. `slotSides`
+    /// are the slot's sides that face a strip: past the others, the light stops at the slot, so
+    /// none of it falls into a neighbour's slot.
+    public static func emitters(
+        _ placed: [(slot: Int, frame: CGRect, active: CGRect)], in size: CGSize
+    ) -> [(slot: Int, frame: CGRect, picture: CGRect, sides: Set<Side>, slotSides: Set<Side>)] {
+        let outer = Dictionary(uniqueKeysWithValues: edges(placed.map { ($0.slot, $0.frame) }, in: size).map { ($0.slot, $0.sides) })
+        return placed.compactMap { p in
+            let f = p.frame, pic = cropped(f, active: p.active), slotSides = outer[p.slot] ?? []
+            var sides = slotSides
+            if pic.minY - f.minY > 1 { sides.insert(.top) }
+            if f.maxY - pic.maxY > 1 { sides.insert(.bottom) }
+            if pic.minX - f.minX > 1 { sides.insert(.left) }
+            if f.maxX - pic.maxX > 1 { sides.insert(.right) }
+            return sides.isEmpty ? nil : (p.slot, f, pic, sides, slotSides)
+        }
+    }
+
     /// For the edge glow: the sides of each tile that face an empty strip, and only the tiles with
     /// one. A side faces a strip when the band from it out to the view's edge, along the side's
     /// length, is deeper than a point and holds no other tile; a side against another tile, or

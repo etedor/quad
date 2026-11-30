@@ -24,15 +24,20 @@ public final class GlowRenderer {
         /// The active picture inside any bars, in texture coordinates (GlowProbe): its edge is the
         /// edge the glow starts from.
         public let active: CGRect
+        /// With bars cropped, the slot the picture sits in, on the canvas, and its sides that face
+        /// a strip (GlowGeometry.emitters): past its other sides the light stops.
+        public let slot: (rect: CGRect, sides: Set<GlowGeometry.Side>)?
 
         public init(frame: CVPixelBuffer, wash: CGRect, spill: CGRect, tile: CGRect, sides: Set<GlowGeometry.Side>,
-                    active: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) {
+                    active: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1),
+                    slot: (rect: CGRect, sides: Set<GlowGeometry.Side>)? = nil) {
             self.frame = frame
             self.wash = wash
             self.spill = spill
             self.tile = tile
             self.sides = sides
             self.active = active
+            self.slot = slot
         }
     }
 
@@ -130,6 +135,8 @@ public final class GlowRenderer {
                 let r = item[keyPath: rect], t = item.tile
                 func emits(_ side: GlowGeometry.Side) -> Float { item.sides.contains(side) ? 1 : 0 }
                 let a = item.active
+                let slot = item.slot?.rect ?? t
+                func slotEmits(_ side: GlowGeometry.Side) -> Float { item.slot.map { $0.sides.contains(side) ? 1 : 0 } ?? 1 }
                 var q = Quad(
                     box: SIMD4(Float(r.minX), Float(r.minY), Float(r.maxX), Float(r.maxY)),
                     tile: SIMD4(Float(t.minX), Float(t.minY), Float(t.maxX), Float(t.maxY)),
@@ -138,6 +145,8 @@ public final class GlowRenderer {
                     // the falloff and the feather past an unlit side follow the canvas's blur
                     opts: SIMD4(sigma, sigma, Float(size.width), Float(size.height)),
                     active: SIMD4(Float(a.minX), Float(a.minY), Float(a.maxX), Float(a.maxY)),
+                    slot: SIMD4(Float(slot.minX), Float(slot.minY), Float(slot.maxX), Float(slot.maxY)),
+                    slotEmit: SIMD4(slotEmits(.top), slotEmits(.bottom), slotEmits(.left), slotEmits(.right)),
                     step: SIMD2(Float(a.width / (4 * max(r.width, 1))), Float(a.height / (4 * max(r.height, 1))))
                 )
                 enc.setVertexBytes(&q, length: MemoryLayout<Quad>.stride, index: 0)
@@ -221,13 +230,15 @@ public final class GlowRenderer {
 
     /// One picture on a canvas, in canvas pixels, y up. opts: falloff sigma, feather past an
     /// unlit side, canvas width and height. active: the part of the picture drawn, in texture
-    /// coordinates.
+    /// coordinates. slot, slotEmit: the slot the picture sits in and its sides that face a strip.
     private struct Quad {
         var box: SIMD4<Float>
         var tile: SIMD4<Float>
         var emit: SIMD4<Float>
         var opts: SIMD4<Float>
         var active: SIMD4<Float>
+        var slot: SIMD4<Float>
+        var slotEmit: SIMD4<Float>
         var step: SIMD2<Float>
     }
 
@@ -237,7 +248,7 @@ public final class GlowRenderer {
     private static let shaders = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Quad { float4 box; float4 tile; float4 emit; float4 opts; float4 active; float2 step; };
+    struct Quad { float4 box; float4 tile; float4 emit; float4 opts; float4 active; float4 slot; float4 slotEmit; float2 step; };
     struct VOut { float4 pos [[position]]; float2 uv; float2 p; };
     // "quad" is reserved in Metal
     vertex VOut placed(uint vid [[vertex_id]], constant Quad& q [[buffer(0)]]) {
@@ -280,20 +291,26 @@ public final class GlowRenderer {
     // that faces no strip, over the canvas's blur sigma, so the blur leaves no hard line. The fade
     // covers only the side's own span, where a neighbour or the view's edge lies: beside the
     // column, the strip past a tile's corner stays lit, so neighbours' glows overlap there
+    static float occlude(float w, float2 p, float4 r, float4 emit, float f) {
+        // how far inside the rect's horizontal and vertical spans a point is, 0 to 1 over f
+        float inX = smoothstep(r.x - f, r.x, p.x) * (1 - smoothstep(r.z, r.z + f, p.x));
+        float inY = smoothstep(r.y - f, r.y, p.y) * (1 - smoothstep(r.w, r.w + f, p.y));
+        if (emit.x < 0.5) w *= 1 - smoothstep(0.0, f, p.y - r.w) * inX;
+        if (emit.y < 0.5) w *= 1 - smoothstep(0.0, f, r.y - p.y) * inX;
+        if (emit.z < 0.5) w *= 1 - smoothstep(0.0, f, r.x - p.x) * inY;
+        if (emit.w < 0.5) w *= 1 - smoothstep(0.0, f, p.x - r.z) * inY;
+        return w;
+    }
+    // with bars cropped, the slot's sides that face no strip stop the light the same way, so a
+    // picture lights its own bars but not a neighbour's slot
     fragment Picture picture(VOut in [[stage_in]], texture2d<float> y [[texture(0)]],
                              texture2d<float> c [[texture(1)]], constant Quad& q [[buffer(0)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
         float2 p = in.p;
         float2 out = max(max(q.tile.xy - p, p - q.tile.zw), 0.0);
         float w = exp(-dot(out, out) / (2 * q.opts.x * q.opts.x));
-        float f = q.opts.y;
-        // how far inside the tile's horizontal and vertical spans a point is, 0 to 1 over f
-        float inX = smoothstep(q.tile.x - f, q.tile.x, p.x) * (1 - smoothstep(q.tile.z, q.tile.z + f, p.x));
-        float inY = smoothstep(q.tile.y - f, q.tile.y, p.y) * (1 - smoothstep(q.tile.w, q.tile.w + f, p.y));
-        if (q.emit.x < 0.5) w *= 1 - smoothstep(0.0, f, p.y - q.tile.w) * inX;
-        if (q.emit.y < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.y - p.y) * inX;
-        if (q.emit.z < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.x - p.x) * inY;
-        if (q.emit.w < 0.5) w *= 1 - smoothstep(0.0, f, p.x - q.tile.z) * inY;
+        w = occlude(w, p, q.tile, q.emit, q.opts.y);
+        w = occlude(w, p, q.slot, q.slotEmit, q.opts.y);
         float2 uv = mix(q.active.xy, q.active.zw, in.uv);
         float3 sum = 0;
         for (int i = 0; i < 4; i++)
