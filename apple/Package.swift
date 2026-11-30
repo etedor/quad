@@ -7,7 +7,8 @@ let package = Package(
     targets: [
         .target(name: "Zones"),
         .target(name: "QuadCore", dependencies: ["Zones"]),
-        .testTarget(name: "QuadCoreTests", dependencies: ["QuadCore", "Zones"]),
+        // the fixtures are read by path, as the API's are
+        .testTarget(name: "QuadCoreTests", dependencies: ["QuadCore", "Zones"], exclude: ["Fixtures"]),
         .executableTarget(name: "Quad", dependencies: ["QuadCore", "Zones"]),
         // Quad's controls on a local mock wall; it shares Quad's views by symlink
         .executableTarget(name: "QuadPlayground", dependencies: ["QuadCore", "Zones"]),

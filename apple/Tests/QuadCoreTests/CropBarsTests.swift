@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 import IOSurface
+import ImageIO
 import Testing
 @testable import QuadCore
 
@@ -158,10 +159,59 @@ private func near(_ a: CGRect, _ b: CGRect) -> Bool {
     #expect(near(r, pixels(160, 0, 960, 720, in: hd)), "\(r)")
 }
 
-@Test func aPictureWellOffCentreKeepsItsCentre() {
+@Test func aPictureWellOffCentreIsNotCropped() {
+    // the standard shapes sit centred; one side's bar is too narrow for 4:3
     let hd = CGSize(width: 1280, height: 720)
-    let r = ActiveArea.snap(pixels(200, 0, 962, 720, in: hd), aspect: 16.0 / 9)
-    #expect(near(r, pixels(201, 0, 960, 720, in: hd)), "\(r)")
+    #expect(ActiveArea.snap(pixels(200, 0, 962, 720, in: hd), aspect: 16.0 / 9) == ActiveAreas.whole)
+}
+
+@Test func anSDPictureWiderThanFourByThreeCropsToIt() {
+    // 720 SD samples scaled whole: picture 988 px wide from x 146, about 1.37:1
+    let hd = CGSize(width: 1280, height: 720)
+    let r = ActiveArea.snap(pixels(146, 0, 988, 720, in: hd), aspect: 16.0 / 9)
+    #expect(near(r, pixels(160, 0, 960, 720, in: hd)), "\(r)")
+}
+
+@Test func darkPictureBesideTheBarsStillCropsToFourByThree() {
+    // the bars found reach well into the picture, short of 1:1's
+    let hd = CGSize(width: 1280, height: 720)
+    let r = ActiveArea.snap(pixels(210, 0, 860, 720, in: hd), aspect: 16.0 / 9)
+    #expect(near(r, pixels(160, 0, 960, 720, in: hd)), "\(r)")
+}
+
+/// A JPEG fixture's luma on the probe's grid, as `LumaGrid` samples a frame.
+private func fixtureGrid(_ name: String) throws -> LumaGrid {
+    let url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/\(name)")
+    let src = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+    let image = try #require(CGImageSourceCreateImageAtIndex(src, 0, nil))
+    let w = image.width, h = image.height
+    var px = [UInt8](repeating: 0, count: w * h * 4)
+    let ctx = try #require(CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                     space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    let cols = 320, rows = Int((Double(cols) * Double(h) / Double(w)).rounded())
+    var v = [Float](repeating: 0, count: cols * rows)
+    for r in 0..<rows {
+        for c in 0..<cols {
+            var sum: Float = 0
+            for (fx, fy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                let x = min(w - 1, Int((Double(c) + fx) * Double(w) / Double(cols)))
+                let y = min(h - 1, Int((Double(r) + fy) * Double(h) / Double(rows)))
+                let i = (y * w + x) * 4
+                sum += (0.2126 * Float(px[i]) + 0.7152 * Float(px[i + 1]) + 0.0722 * Float(px[i + 2])) / 255
+            }
+            v[r * cols + c] = sum / 4
+        }
+    }
+    return LumaGrid(width: cols, height: rows, values: v)
+}
+
+@Test(arguments: ["bobross-backdrop.jpg", "bobross-easel.jpg"])
+func realBobRossFramesCropToFourByThree(_ name: String) throws {
+    // a studio's near-black backdrop, then a dark easel edge, right beside the bars
+    let found = ActiveArea.detect(try fixtureGrid(name))
+    let r = ActiveArea.snap(found, aspect: 16.0 / 9)
+    #expect(near(r, pixels(160, 0, 960, 720, in: CGSize(width: 1280, height: 720))), "\(name): found \(found), snapped \(r)")
 }
 
 @Test func aBobRossFrameCropsToExactlyFourByThree() {
