@@ -238,3 +238,72 @@ func realBobRossFramesCropToFourByThree(_ name: String) throws {
     let r = try! #require(areas.rects[1])
     #expect(near(r, pixels(160, 0, 960, 720, in: CGSize(width: 1280, height: 720))), "\(r)")
 }
+
+/// A 64×36 video-range frame of one colour.
+private func solid(y: UInt8, cb: UInt8, cr: UInt8) -> CVPixelBuffer {
+    var buf: CVPixelBuffer?
+    CVPixelBufferCreate(nil, 64, 36, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [
+        kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
+        kCVPixelBufferMetalCompatibilityKey as String: true,
+    ] as CFDictionary, &buf)
+    let b = buf!
+    CVPixelBufferLockBaseAddress(b, [])
+    for (plane, bytes) in [(0, [y]), (1, [cb, cr])] {
+        let base = CVPixelBufferGetBaseAddressOfPlane(b, plane)!.assumingMemoryBound(to: UInt8.self)
+        let n = CVPixelBufferGetBytesPerRowOfPlane(b, plane) * CVPixelBufferGetHeightOfPlane(b, plane)
+        for i in 0..<n { base[i] = bytes[i % bytes.count] }
+    }
+    CVPixelBufferUnlockBaseAddress(b, [])
+    return b
+}
+
+@MainActor private func render(_ r: GlowRenderer, _ items: [GlowRenderer.Item], _ size: CGSize) async -> IOSurface {
+    await withCheckedContinuation { done in r.render(items, size: size) { done.resume(returning: $0) } }
+}
+
+/// The glow's colour at a view point, unpremultiplied 0–1 RGB, with alpha, on a canvas for a view
+/// whose top-left lies at `origin`.
+private func colour(_ s: IOSurface, at p: CGPoint, origin: CGPoint) -> (rgb: [Double], a: Double) {
+    s.lock(options: .readOnly, seed: nil)
+    defer { s.unlock(options: .readOnly, seed: nil) }
+    let k = GlowGeometry.pxPerPt, m = GlowGeometry.margin
+    let x = Int(((p.x - origin.x + m) * k).rounded(.down)), y = Int(((p.y - origin.y + m) * k).rounded(.down))
+    let px = (s.baseAddress + y * s.bytesPerRow).assumingMemoryBound(to: UInt8.self) + x * 4
+    let a = max(Double(px[3]), 1)
+    return ([Double(px[2]) / a, Double(px[1]) / a, Double(px[0]) / a], Double(px[3]) / 255)
+}
+
+@MainActor @Test func croppedBarsGlowWithTheirOwnTileAlone() async throws {
+    // two 4:3 pictures in adjacent 16:9 slots that fill the view: red left, blue right
+    let size = CGSize(width: 1280, height: 360)
+    let slots = [CGRect(x: 0, y: 0, width: 640, height: 360), CGRect(x: 640, y: 0, width: 640, height: 360)]
+    let pictures = slots.map { GlowGeometry.cropped($0, active: pillarbox) }
+    let frames = [solid(y: 63, cb: 102, cr: 240), solid(y: 32, cb: 240, cr: 118)]
+    func blur() throws -> GlowRenderer {
+        try #require(GlowRenderer(washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
+                                  spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)))
+    }
+    // the red tile's right bar, beside the blue tile's left bar
+    let redBar = CGPoint(x: 620, y: 180), blueBar = CGPoint(x: 660, y: 180)
+
+    // the shared canvas, as the strips use it: blue light reaches the red tile's bar
+    let placed = slots.indices.map { (slot: $0 + 1, frame: slots[$0], active: pillarbox) }
+    let shared = GlowGeometry.emitters(placed, in: size).map { e in
+        let r = GlowGeometry.rects(for: e.picture, in: size)
+        return GlowRenderer.Item(frame: frames[e.slot - 1], wash: r.wash, spill: r.spill, tile: GlowGeometry.onCanvas(e.picture, in: size),
+                                 sides: e.sides, active: pillarbox, slot: (GlowGeometry.onCanvas(e.frame, in: size), e.slotSides))
+    }
+    let wall = await render(try blur(), shared, GlowGeometry.canvas(for: size))
+    let leak = colour(wall, at: redBar, origin: .zero)
+    #expect(leak.rgb[2] > 0.15, "the shared canvas mixes blue into the red bar: \(leak)")
+
+    // each tile's own bar glow
+    for (i, other) in [(0, 2), (1, 0)] {
+        let g = try #require(GlowGeometry.barGlow(slot: slots[i], picture: pictures[i]))
+        let item = GlowRenderer.Item(frame: frames[i], wash: g.wash, spill: g.spill, tile: g.tile, sides: g.sides, active: pillarbox)
+        let own = await render(try blur(), [item], g.canvas)
+        let c = colour(own, at: i == 0 ? redBar : blueBar, origin: slots[i].origin)
+        #expect(c.a > 0.2, "tile \(i + 1)'s bar glows: \(c)")
+        #expect(c.rgb[other] < 0.05, "tile \(i + 1)'s bar holds none of its neighbour's colour: \(c)")
+    }
+}

@@ -28,7 +28,8 @@ struct WallView: View {
                 ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
                     ForEach(model.placements.map(\.slot), id: \.self) { slot in
                         CroppedVideo(player: tiles[slot - 1].player,
-                                     active: cropBars ? feed.areas.rects[slot] ?? ActiveAreas.whole : ActiveAreas.whole)
+                                     active: cropBars ? feed.areas.rects[slot] ?? ActiveAreas.whole : ActiveAreas.whole,
+                                     glow: BarGlowView(feed: feed, slot: slot))
                             .overlay(alignment: .topLeading) {
                                 TileMenu(
                                     model: model, tile: slot, state: client.state, send: client.send
@@ -182,6 +183,8 @@ struct WallView: View {
 struct CroppedVideo: View {
     let player: AVPlayer
     let active: CGRect
+    /// The tile's own glow, which fills its bars in place of the wall's.
+    let glow: BarGlowView
 
     /// How much of the glow shows in the cut-away bars, against the strips outside the tiles:
     /// dimmer there, the bars still read as part of the tile's 16:9 frame.
@@ -195,6 +198,9 @@ struct CroppedVideo: View {
             let picture = CGRect(x: active.minX * w, y: active.minY * h, width: active.width * w, height: active.height * h)
             ZStack(alignment: .topLeading) {
                 if picture.width < w || picture.height < h {
+                    // opaque, so the wall's glow, with its neighbours' light, stays out of the bars
+                    Color.black
+                    glow
                     Rectangle()
                         .fill(.black.opacity(1 - Self.barGlow))
                         .mask {

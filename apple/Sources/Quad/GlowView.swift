@@ -14,6 +14,8 @@ final class GlowFeed {
     var shown: [(tile: TileModel, frame: CGRect)] = []
     var cropBars = false
     let areas = ActiveAreas()
+    /// Each cropped tile's own glow for its bars, by slot; CroppedVideo shows it.
+    var barGlows: [Int: BarGlowNSView] = [:]
     var size: CGSize = .zero
     // SwiftUI doesn't observe the feed, so a change reaches the glow through its view directly
     weak var view: GlowNSView?
@@ -39,6 +41,8 @@ final class GlowNSView: NSView {
         spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)
     )
     private var link: CADisplayLink?
+    // one per cropped tile: a renderer skips a frame while its last one is on the GPU
+    private var barRenderers: [Int: GlowRenderer] = [:]
 
     init(feed: GlowFeed) {
         self.feed = feed
@@ -118,5 +122,76 @@ final class GlowNSView: NSView {
             self?.glowLayer.contents = surface
             CATransaction.commit()
         }
+        if feed.cropBars { renderBarGlows(lit, at: now) }
+    }
+
+    /// Each cropped tile's bars glow with its own picture alone, so no neighbour's light shows
+    /// there; the shared canvas behind lights only the strips outside the tiles.
+    private func renderBarGlows(_ lit: [(tile: TileModel, frame: CGRect, sides: Set<GlowGeometry.Side>, slot: (CGRect, Set<GlowGeometry.Side>)?)], at now: Date) {
+        for (t, picture, _, slot) in lit {
+            guard let slot = slot?.0, let frame = t.lastFrame, let view = feed.barGlows[t.slot],
+                  let g = GlowGeometry.barGlow(slot: slot, picture: picture) else { continue }
+            if barRenderers[t.slot] == nil {
+                barRenderers[t.slot] = GlowRenderer(
+                    washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
+                    spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)
+                )
+            }
+            let item = GlowRenderer.Item(frame: frame, wash: g.wash, spill: g.spill, tile: g.tile, sides: g.sides,
+                                         active: feed.areas.current(t.slot, at: now))
+            barRenderers[t.slot]?.render([item], size: g.canvas) { [weak view] in view?.show($0) }
+        }
+    }
+}
+
+/// A cropped tile's own glow, for its bars: the canvas reaches a margin past the slot for the
+/// blur, and the view clips it to the slot.
+struct BarGlowView: NSViewRepresentable {
+    let feed: GlowFeed
+    let slot: Int
+
+    func makeNSView(context _: Context) -> BarGlowNSView {
+        let view = BarGlowNSView()
+        feed.barGlows[slot] = view
+        return view
+    }
+
+    func updateNSView(_ view: BarGlowNSView, context _: Context) { feed.barGlows[slot] = view }
+
+    static func dismantleNSView(_ view: BarGlowNSView, coordinator _: ()) {
+        view.layer?.contents = nil
+    }
+}
+
+final class BarGlowNSView: NSView {
+    private let glowLayer = CALayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        glowLayer.contentsGravity = .resize
+        layer?.addSublayer(glowLayer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError() }
+
+    override func hitTest(_: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let m = GlowGeometry.margin
+        glowLayer.frame = bounds.insetBy(dx: -m, dy: -m)
+        CATransaction.commit()
+    }
+
+    func show(_ surface: IOSurface) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glowLayer.contents = surface
+        CATransaction.commit()
     }
 }
