@@ -54,7 +54,8 @@ TV_SIM ?= Apple TV 4K (4th generation)
 tv-test: tv-project
 	xcodebuild test -project Quad.xcodeproj -scheme QuadTV \
 		-destination 'platform=tvOS Simulator,name=$(TV_SIM)' -derivedDataPath .build/tvsim \
-		CODE_SIGNING_ALLOWED=NO
+		CODE_SIGNING_ALLOWED=NO; status=$$?; \
+	xcrun simctl shutdown all; exit $$status
 
 sweep:
 	swift build -c release --product zones-sweep
