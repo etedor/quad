@@ -1,13 +1,9 @@
 import QuadCore
 import SwiftUI
 
-/// Crops each stream's own bars out of its tile, so the glow fills them; the playground's Video
-/// menu turns it on, and the app keeps it off.
-@Observable
-final class VideoSettings {
-    static let shared = VideoSettings()
-    var cropBars = false
-}
+/// The defaults key for View > Crop Black Bars: each stream's own bars cut out of its tile, so
+/// the glow fills them. On unless turned off.
+let cropBarsKey = "cropBars"
 
 /// What the glow draws from: the lit tiles and the view's size, kept current by WallView.
 final class GlowFeed {

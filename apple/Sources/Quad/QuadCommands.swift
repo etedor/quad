@@ -1,11 +1,12 @@
 import QuadCore
 import SwiftUI
 
-/// The View menu: layouts, swaps and which slot is heard. Every control on
-/// the wall has its command here, as the HIG asks.
+/// The View menu: layouts, swaps, which slot is heard, and cropping the streams' own bars. Every
+/// control on the wall has its command here, as the HIG asks.
 struct QuadCommands: Commands {
     @Bindable var model: WallModel
     let client: WallClient
+    @AppStorage(cropBarsKey) private var cropBars = true
 
     var body: some Commands {
         CommandGroup(before: .toolbar) {
@@ -31,6 +32,7 @@ struct QuadCommands: Commands {
                 Divider()
                 Toggle("Mute", isOn: Binding(get: { model.audible == nil }, set: { _ in model.toggleMute() }))
             }
+            Toggle("Crop Black Bars", isOn: $cropBars)
             Divider()
         }
     }
