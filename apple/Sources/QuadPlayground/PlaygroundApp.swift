@@ -23,6 +23,7 @@ struct PlaygroundApp: App {
             CommandMenu("Glow") {
                 Toggle("Active Area", isOn: Binding(get: { glow.activeArea }, set: { glow.activeArea = $0; GlowSettings.options = glow }))
                 Toggle("Bright Colour", isOn: Binding(get: { glow.brightColour }, set: { glow.brightColour = $0; GlowSettings.options = glow }))
+                Toggle("Vivid Colour", isOn: Binding(get: { glow.vividColour }, set: { glow.vividColour = $0; GlowSettings.options = glow }))
             }
         }
     }

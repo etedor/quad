@@ -47,10 +47,14 @@ public final class GlowRenderer {
         /// Weights each pixel's colour by its lightness and chroma, so a dark edge takes its colour
         /// from the picture nearby; the glow's strength still follows the picture's coverage.
         public var brightColour = false
+        /// Weights colour by chroma far more strongly, so grey and near-grey count for little
+        /// and vivid pixels lead; where none are vivid, Bright Colour's weights take over.
+        public var vividColour = false
 
-        public init(activeArea: Bool = false, brightColour: Bool = false) {
+        public init(activeArea: Bool = false, brightColour: Bool = false, vividColour: Bool = false) {
             self.activeArea = activeArea
             self.brightColour = brightColour
+            self.vividColour = vividColour
         }
     }
 
@@ -158,7 +162,7 @@ public final class GlowRenderer {
                     // the falloff and the feather past an unlit side follow the canvas's blur
                     opts: SIMD4(sigma, sigma, Float(size.width), Float(size.height)),
                     active: SIMD4(Float(a.minX), Float(a.minY), Float(a.maxX), Float(a.maxY)),
-                    bright: SIMD4(options.brightColour ? 1 : 0, item.meanL ?? 1, 0, 0),
+                    bright: SIMD4(options.brightColour ? 1 : 0, item.meanL ?? 1, options.vividColour ? 1 : 0, 0),
                     step: SIMD2(Float(a.width / (4 * max(r.width, 1))), Float(a.height / (4 * max(r.height, 1))))
                 )
                 enc.setVertexBytes(&q, length: MemoryLayout<Quad>.stride, index: 0)
@@ -242,7 +246,7 @@ public final class GlowRenderer {
 
     /// One picture on a canvas, in canvas pixels, y up. opts: falloff sigma, feather past an
     /// unlit side, canvas width and height. active: the picture's part to draw, in texture
-    /// coordinates. bright: bright colour on, the frame's mean lightness.
+    /// coordinates. bright: bright colour on, the frame's mean lightness, vivid colour on.
     private struct Quad {
         var box: SIMD4<Float>
         var tile: SIMD4<Float>
@@ -320,7 +324,7 @@ public final class GlowRenderer {
         if (q.emit.z < 0.5) w *= 1 - smoothstep(0.0, f, q.tile.x - p.x) * inY;
         if (q.emit.w < 0.5) w *= 1 - smoothstep(0.0, f, p.x - q.tile.z) * inY;
         float2 uv = mix(q.active.xy, q.active.zw, in.uv);
-        if (q.bright.x < 0.5) {
+        if (q.bright.x < 0.5 && q.bright.z < 0.5) {
             float3 sum = 0;
             for (int i = 0; i < 4; i++)
                 for (int j = 0; j < 4; j++)
@@ -338,7 +342,14 @@ public final class GlowRenderer {
                 float3 t = toLinear(saturate(rgb(y, c, s, uv + (float2(i, j) - 1.5) * q.step)));
                 float3 lab = toOklab(t);
                 float chroma = length(lab.yz);
-                float k = 0.02 + smoothstep(0.02, 0.15, lab.x) * (1 + chroma);
+                float lit = smoothstep(0.02, 0.15, lab.x);
+                float k = 0.02 + lit * (1 + chroma);
+                // vivid: grey barely counts; a twentieth of the bright weight keeps a band with
+                // nothing vivid in it on its bright colour rather than noise
+                if (q.bright.z > 0.5) {
+                    float v = smoothstep(0.02, 0.12, chroma);
+                    k = lit * v * v + 0.05 * k;
+                }
                 lin += t;
                 labSum += lab * k;
                 chromaSum += chroma * k;
