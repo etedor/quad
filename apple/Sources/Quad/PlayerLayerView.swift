@@ -7,7 +7,7 @@ struct PlayerLayerView: NSViewRepresentable {
     let player: AVPlayer
 
     func makeNSView(context _: Context) -> AVPlayerView {
-        let view = AVPlayerView()
+        let view = PassiveAVPlayerView()
         view.player = player
         view.controlsStyle = .none
         view.videoGravity = .resizeAspect
@@ -21,4 +21,10 @@ struct PlayerLayerView: NSViewRepresentable {
     func updateNSView(_ view: AVPlayerView, context _: Context) {
         if view.player !== player { view.player = player }
     }
+}
+
+/// A player view that takes no clicks, so a tile's label over it gets them however SwiftUI places
+/// and clips the view. The wall needs no clicks on the video itself.
+final class PassiveAVPlayerView: AVPlayerView {
+    override func hitTest(_: NSPoint) -> NSView? { nil }
 }

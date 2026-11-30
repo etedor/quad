@@ -183,16 +183,41 @@ struct CroppedVideo: View {
     let player: AVPlayer
     let active: CGRect
 
+    /// How much of the glow shows in the cut-away bars, against the strips outside the tiles:
+    /// dimmer there, the bars still read as part of the tile's 16:9 frame.
+    static let barGlow = 0.4
+    /// How far, in points, the dimming fades in from the picture's edge, so it leaves no line.
+    static let barFeather = 12.0
+
     var body: some View {
         GeometryReader { g in
             let w = g.size.width, h = g.size.height
-            PlayerLayerView(player: player)
-                .frame(width: w, height: h)
-                .offset(x: -active.minX * w, y: -active.minY * h)
-                .frame(width: active.width * w, height: active.height * h, alignment: .topLeading)
-                .clipped()
-                .offset(x: active.minX * w, y: active.minY * h)
+            let picture = CGRect(x: active.minX * w, y: active.minY * h, width: active.width * w, height: active.height * h)
+            ZStack(alignment: .topLeading) {
+                if picture.width < w || picture.height < h {
+                    Rectangle()
+                        .fill(.black.opacity(1 - Self.barGlow))
+                        .mask {
+                            Rectangle().overlay(alignment: .topLeading) {
+                                Rectangle()
+                                    .frame(width: picture.width, height: picture.height)
+                                    .offset(x: picture.minX, y: picture.minY)
+                                    .blur(radius: Self.barFeather / 2)
+                                    .blendMode(.destinationOut)
+                            }
+                            .compositingGroup()
+                        }
+                }
+                PlayerLayerView(player: player)
+                    .frame(width: w, height: h)
+                    .offset(x: -picture.minX, y: -picture.minY)
+                    .frame(width: picture.width, height: picture.height, alignment: .topLeading)
+                    .clipped()
+                    .offset(x: picture.minX, y: picture.minY)
+            }
         }
+        // the label above takes the clicks; the clipped player view still spans the whole slot
+        .allowsHitTesting(false)
         .animation(.easeInOut(duration: ActiveAreas.transition), value: active)
     }
 }
