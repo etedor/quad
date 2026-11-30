@@ -9,6 +9,7 @@ struct PlaygroundApp: App {
     @State private var model = WallModel()
     @State private var client = WallClient(base: ServerURL.fallback)
     @State private var tiles = WallModel.slots.map { TileModel(slot: $0, base: ServerURL.fallback) }
+    @State private var cropBars = false
 
     var body: some Scene {
         Window("Quad Playground", id: "wall") {
@@ -17,6 +18,12 @@ struct PlaygroundApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 720)
         .defaultLaunchBehavior(.presented)
+        // each stream's own bars cut away, on trial; off at launch, to compare live
+        .commands {
+            CommandMenu("Video") {
+                Toggle("Crop Bars", isOn: Binding(get: { cropBars }, set: { cropBars = $0; VideoSettings.shared.cropBars = $0 }))
+            }
+        }
     }
 }
 

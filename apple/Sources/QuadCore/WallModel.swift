@@ -9,8 +9,14 @@ import Zones
 @Observable
 public final class WallModel {
     public static let slots = [1, 2, 3, 4]
-    /// The smallest stream still worth watching on these displays, in points.
+    /// The smallest stream still worth watching on these displays, in points. A phone is held
+    /// close, and at 360 a row of two small tiles in portrait or a column of three in landscape
+    /// never fits its width.
+    #if os(iOS)
+    public static let minWidth = 180.0
+    #else
     public static let minWidth = 360.0
+    #endif
 
     /// The slot chosen to be heard, or nil for silence.
     public private(set) var audible: Int?

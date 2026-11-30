@@ -1,9 +1,11 @@
 import QuadCore
 import SwiftUI
 
-/// The control bar: the Layouts pull-down and Speaker.
+/// The control bar: the Layouts pull-down and Speaker, and Server where the app has no settings
+/// window.
 struct ControlBar: View {
     @Bindable var model: WallModel
+    var server: (() -> Void)?
 
     var body: some View {
         // Layouts | Speaker: 8 pt from the capsule's edges, twice that between them
@@ -14,6 +16,12 @@ struct ControlBar: View {
                 .buttonStyle(.borderless)
                 .help(mute.title)
                 .accessibilityLabel(mute.title)
+            if let server {
+                Button(action: server) { Image(systemName: "server.rack") }
+                    .buttonStyle(.borderless)
+                    .help("Server")
+                    .accessibilityLabel("Server")
+            }
         }
         .font(.system(size: 15))
         .padding(8)

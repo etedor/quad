@@ -2,30 +2,30 @@ import QuadCore
 import SwiftUI
 import UIKit
 
-/// What the glow draws from: the lit tiles and the view's size, kept current by TVWall.
-final class TVGlowFeed {
+/// What the glow draws from: the lit tiles and the view's size, kept current by the wall.
+final class GlowFeed {
     /// Each lit tile, and its sides that face a strip.
     var lit: [(tile: TileModel, frame: CGRect, sides: Set<GlowGeometry.Side>)] = []
     var size: CGSize = .zero
     // SwiftUI doesn't observe the feed, so a change reaches the glow through its view directly
-    weak var view: TVGlowUIView?
+    weak var view: GlowUIView?
 }
 
-/// The ambient glow behind the tiles, the tvOS counterpart of the Mac's GlowView.
-struct TVGlowView: UIViewRepresentable {
-    let feed: TVGlowFeed
+/// The ambient glow behind the tiles, the UIKit counterpart of the Mac's GlowView, for tvOS and iOS.
+struct GlowView: UIViewRepresentable {
+    let feed: GlowFeed
 
-    func makeUIView(context _: Context) -> TVGlowUIView {
-        let view = TVGlowUIView(feed: feed)
+    func makeUIView(context _: Context) -> GlowUIView {
+        let view = GlowUIView(feed: feed)
         feed.view = view
         return view
     }
 
-    func updateUIView(_ view: TVGlowUIView, context _: Context) { view.relayout() }
+    func updateUIView(_ view: GlowUIView, context _: Context) { view.relayout() }
 }
 
-final class TVGlowUIView: UIView {
-    private let feed: TVGlowFeed
+final class GlowUIView: UIView {
+    private let feed: GlowFeed
     // GlowRenderer hands back an IOSurface, which a plain layer shows as its contents
     private let glowLayer = CALayer()
     private lazy var renderer: GlowRenderer? = GlowRenderer(
@@ -35,7 +35,7 @@ final class TVGlowUIView: UIView {
     private var link: CADisplayLink?
     private var probes: [Int: GlowProbe] = [:]
 
-    init(feed: TVGlowFeed) {
+    init(feed: GlowFeed) {
         self.feed = feed
         super.init(frame: .zero)
         isUserInteractionEnabled = false

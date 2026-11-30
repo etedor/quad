@@ -1,9 +1,11 @@
-# The Xcode project for the Apple TV app; `make tv-project` generates Quad.xcodeproj from it.
+# The Xcode project for the Apple TV and iOS apps; `make tv-project` generates Quad.xcodeproj
+# from it.
 # The Mac app builds with SwiftPM (Package.swift), which shares QuadCore and Zones with this.
 name: Quad
 options:
   deploymentTarget:
     tvOS: "26.0"
+    iOS: "26.0"
   createIntermediateGroups: true
 settings:
   base:
@@ -13,7 +15,8 @@ settings:
 targets:
   Zones:
     type: framework
-    platform: tvOS
+    platform: auto
+    supportedDestinations: [tvOS, iOS]
     sources: [Sources/Zones]
     settings:
       base:
@@ -21,7 +24,8 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
   QuadCore:
     type: framework
-    platform: tvOS
+    platform: auto
+    supportedDestinations: [tvOS, iOS]
     sources: [Sources/QuadCore]
     dependencies:
       - target: Zones
@@ -34,6 +38,7 @@ targets:
     platform: tvOS
     sources:
       - tvOS
+      - UIKitShared
       - Sources/Quad/SwapItems.swift
       - Sources/Quad/SpeakerSymbol.swift
       - Sources/Quad/ZoneLayout.swift
@@ -47,6 +52,46 @@ targets:
         INFOPLIST_FILE: tvOS/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "3"
+  QuadiOS:
+    type: application
+    platform: iOS
+    sources:
+      - iOS
+      - UIKitShared
+      # the Mac's SwiftUI views that iOS shares
+      - Sources/Quad/ControlBar.swift
+      - Sources/Quad/Glass.swift
+      - Sources/Quad/LayoutThumbnail.swift
+      - Sources/Quad/SpeakerSymbol.swift
+      - Sources/Quad/SwapItems.swift
+      - Sources/Quad/TileLabel.swift
+      - Sources/Quad/TileMenu.swift
+      - Sources/Quad/ZoneLayout.swift
+      # the Mac's Icon Composer icon; actool compiles it for iOS as well
+      - path: Resources/AppIcon.icon
+        type: file
+        buildPhase: resources
+    dependencies:
+      - target: QuadCore
+      - target: Zones
+    settings:
+      base:
+        PRODUCT_NAME: Quad
+        PRODUCT_BUNDLE_IDENTIFIER: net.et42.quad
+        INFOPLIST_FILE: iOS/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+  QuadiOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [iOSUITests]
+    dependencies:
+      - target: QuadiOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.et42.quad.ios-uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: QuadiOS
   QuadTVUITests:
     type: bundle.ui-testing
     platform: tvOS
@@ -65,3 +110,9 @@ schemes:
         QuadTV: all
     test:
       targets: [QuadTVUITests]
+  QuadiOS:
+    build:
+      targets:
+        QuadiOS: all
+    test:
+      targets: [QuadiOSUITests]

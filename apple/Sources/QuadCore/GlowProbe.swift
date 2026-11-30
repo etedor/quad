@@ -7,6 +7,8 @@ import Foundation
 public final class GlowProbe {
     /// The active picture in texture coordinates (0–1, y down); the whole frame until bars are seen.
     public private(set) var active = CGRect(x: 0, y: 0, width: 1, height: 1)
+    /// The frame's width over its height, in pixels; the streams' pixels are square.
+    public private(set) var aspect = 16.0 / 9
     private var tracker = ActiveAreaTracker()
     private var last: Date?
 
@@ -17,11 +19,13 @@ public final class GlowProbe {
         if let last, now.timeIntervalSince(last) < every { return }
         last = now
         guard let grid = LumaGrid(frame) else { return }
+        aspect = Double(CVPixelBufferGetWidth(frame)) / Double(max(1, CVPixelBufferGetHeight(frame)))
         active = tracker.update(ActiveArea.detect(grid))
     }
 }
 
-/// A frame's luma on a grid 64 cells wide, full range 0–1, rows from the top.
+/// A frame's luma on a grid, full range 0–1, rows from the top. 320 cells across a 1280-pixel
+/// frame are 4 pixels each, fine enough to tell a 4:3 picture from its neighbours in aspect.
 public struct LumaGrid {
     public let width: Int, height: Int
     public var values: [Float]
@@ -33,10 +37,11 @@ public struct LumaGrid {
     }
 
     /// Samples the luma plane of a video-range 4:2:0 frame; each cell averages four points.
-    public init?(_ frame: CVPixelBuffer, width: Int = 64) {
+    public init?(_ frame: CVPixelBuffer, width: Int = 320) {
         guard CVPixelBufferGetPlaneCount(frame) == 2 else { return nil }
         let w = CVPixelBufferGetWidthOfPlane(frame, 0), h = CVPixelBufferGetHeightOfPlane(frame, 0)
-        guard w >= width, h >= 2 else { return nil }
+        let width = min(width, w)
+        guard width >= 2, h >= 2 else { return nil }
         let rows = max(2, Int((Double(width) * Double(h) / Double(w)).rounded()))
         CVPixelBufferLockBaseAddress(frame, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
@@ -88,6 +93,40 @@ public enum ActiveArea {
         let w = 1 - Double(left + right) / Double(g.width), h = 1 - Double(top + bottom) / Double(g.height)
         guard w >= 1 - maxBars, h >= 1 - maxBars else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
         return CGRect(x: Double(left) / Double(g.width), y: Double(top) / Double(g.height), width: w, height: h)
+    }
+}
+
+extension ActiveArea {
+    /// The standard picture shapes, width over height.
+    public static let standard = [4.0 / 3, 16.0 / 9, 1.85, 2.39, 1]
+    /// How far a detected shape may be from a standard one, as a share of it.
+    static let shapeTolerance = 0.02
+    /// How far from the frame's centre a picture may sit and still count as centred, as a share
+    /// of the frame along that axis.
+    static let centreTolerance = 0.01
+
+    /// The detected area snapped to the nearest standard shape within tolerance, or the whole
+    /// frame when none is: an overlay in a bar can widen the area to an odd shape, and an odd crop
+    /// looks worse than none. The snapped area keeps the detected extent across the bars, sits on
+    /// the detected centre, or the frame's when that is near, and stays inside the frame.
+    /// `aspect` is the frame's width over its height.
+    public static func snap(_ r: CGRect, aspect: Double) -> CGRect {
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+        guard r.width < 1 || r.height < 1, r.width > 0, r.height > 0 else { return whole }
+        let shape = r.width / r.height * aspect
+        guard let ratio = standard.min(by: { abs(shape / $0 - 1) < abs(shape / $1 - 1) }),
+              abs(shape / ratio - 1) <= shapeTolerance else { return whole }
+        func centred(_ c: Double) -> Double { abs(c - 0.5) <= centreTolerance ? 0.5 : c }
+        // a letterbox keeps its width and takes its height from the shape; a pillarbox, or bars on
+        // all sides, the other way
+        var w = r.width, h = r.height
+        if r.width >= 1 {
+            h = min(1, w * aspect / ratio)
+        } else {
+            w = min(1, h * ratio / aspect)
+        }
+        let x = min(max(centred(r.midX) - w / 2, 0), 1 - w), y = min(max(centred(r.midY) - h / 2, 0), 1 - h)
+        return CGRect(x: x, y: y, width: w, height: h)
     }
 }
 

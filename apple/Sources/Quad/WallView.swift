@@ -1,3 +1,4 @@
+import AVFoundation
 import QuadCore
 import SwiftUI
 
@@ -17,6 +18,7 @@ struct WallView: View {
     @State private var buttonsFrame = CGRect.zero
     @State private var menuOpen = false
     @State private var topInset: CGFloat = 0
+    private var video = VideoSettings.shared
 
     var body: some View {
         GeometryReader { geo in
@@ -25,7 +27,8 @@ struct WallView: View {
                 GlowView(feed: feed)
                 ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
                     ForEach(model.placements.map(\.slot), id: \.self) { slot in
-                        PlayerLayerView(player: tiles[slot - 1].player)
+                        CroppedVideo(player: tiles[slot - 1].player,
+                                     active: video.cropBars ? feed.areas.rects[slot] ?? ActiveAreas.whole : ActiveAreas.whole)
                             .overlay(alignment: .topLeading) {
                                 TileMenu(
                                     model: model, tile: slot, state: client.state, send: client.send
@@ -91,8 +94,20 @@ struct WallView: View {
         .onChange(of: model.placements.map { [Double($0.slot), $0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }, initial: true) { sync() }
         .onChange(of: model.audible, initial: true) { sync() }
         .onChange(of: model.size) { sync() }
+        .onChange(of: video.cropBars) { sync() }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             tiles.forEach { $0.checkProgress() }
+            readActiveAreas()
+        }
+    }
+
+    /// Reads each shown tile's bars, for the glow and the crop. A tile the glow draws already has
+    /// its newest frame taken; the others give theirs here.
+    private func readActiveAreas() {
+        for p in model.placements {
+            let t = tiles[p.slot - 1]
+            if let f = t.newFrame() { t.lastFrame = f }
+            if let f = t.lastFrame { feed.areas.read(p.slot, frame: f) }
         }
     }
 
@@ -107,6 +122,9 @@ struct WallView: View {
         feed.size = model.size
         let sides = Dictionary(uniqueKeysWithValues: GlowGeometry.edges(model.placements, in: model.size).map { ($0.slot, $0.sides) })
         feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame, sides[$0.slot] ?? []) }
+        feed.shown = model.placements.map { (tiles[$0.slot - 1], $0.frame) }
+        feed.cropBars = video.cropBars
+        feed.areas.snaps = video.cropBars
         feed.view?.relayout()
     }
 
@@ -155,5 +173,26 @@ struct WallView: View {
     private func setControls(_ on: Bool) {
         guard controlsVisible != on else { return }
         withAnimation(.easeOut(duration: on ? 0.15 : 0.4)) { controlsVisible = on }
+    }
+}
+
+/// A tile's video with its stream's own bars cut away: a box the size of the active picture,
+/// where the picture sits in the slot, holding the full-size video offset to line up. AVFoundation
+/// can't crop an HLS stream, so the view clips it. A new area eases in over the glow's transition.
+struct CroppedVideo: View {
+    let player: AVPlayer
+    let active: CGRect
+
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            PlayerLayerView(player: player)
+                .frame(width: w, height: h)
+                .offset(x: -active.minX * w, y: -active.minY * h)
+                .frame(width: active.width * w, height: active.height * h, alignment: .topLeading)
+                .clipped()
+                .offset(x: active.minX * w, y: active.minY * h)
+        }
+        .animation(.easeInOut(duration: ActiveAreas.transition), value: active)
     }
 }
