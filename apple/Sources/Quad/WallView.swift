@@ -28,8 +28,7 @@ struct WallView: View {
                 ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
                     ForEach(model.placements.map(\.slot), id: \.self) { slot in
                         CroppedVideo(player: tiles[slot - 1].player,
-                                     active: cropBars ? feed.areas.rects[slot] ?? ActiveAreas.whole : ActiveAreas.whole,
-                                     glow: BarGlowView(feed: feed, slot: slot))
+                                     active: cropBars ? feed.areas.rects[slot] ?? ActiveAreas.whole : ActiveAreas.whole)
                             .overlay(alignment: .topLeading) {
                                 TileMenu(
                                     model: model, tile: slot, state: client.state, send: client.send
@@ -183,27 +182,13 @@ struct WallView: View {
 struct CroppedVideo: View {
     let player: AVPlayer
     let active: CGRect
-    /// The tile's own glow, which fills its bars in place of the wall's.
-    let glow: BarGlowView
-
-    /// How much of the glow shows in the cut-away bars, against the strips outside the tiles:
-    /// dimmer there, the bars still read as part of the tile's 16:9 frame.
-    static let barGlow = 0.65
-    /// How far, in points, inside a slot side that faces a strip the bars fade to the strip's
-    /// glow, so the light runs on across the slot's edge.
-    static let barBand = 40.0
 
     var body: some View {
         GeometryReader { g in
             let w = g.size.width, h = g.size.height
             let picture = CGRect(x: active.minX * w, y: active.minY * h, width: active.width * w, height: active.height * h)
             ZStack(alignment: .topLeading) {
-                if picture.width < w || picture.height < h {
-                    // opaque, so the wall's glow, with its neighbours' light, stays out of the bars
-                    // but for the band where they meet a strip, which the bar glow draws itself
-                    Color.black
-                    glow
-                }
+                BarShade(size: g.size, picture: picture)
                 PlayerLayerView(player: player)
                     .frame(width: w, height: h)
                     .offset(x: -picture.minX, y: -picture.minY)
@@ -215,5 +200,34 @@ struct CroppedVideo: View {
         // the label above takes the clicks; the clipped player view still spans the whole slot
         .allowsHitTesting(false)
         .animation(.easeInOut(duration: ActiveAreas.transition), value: active)
+    }
+}
+
+/// The cut-away bars of a tile, darkened: the wall's glow shows through them as it does in the
+/// strips, dimmer, so the bars still read as the tile's 16:9 frame. The bars are the slot less
+/// the picture, edge to edge; rectangles, so they ease with the crop.
+struct BarShade: View {
+    let size: CGSize
+    let picture: CGRect
+
+    /// How much of the glow shows through the bars.
+    static let barGlow = 0.65
+
+    var body: some View {
+        let bars = [
+            CGRect(x: 0, y: 0, width: picture.minX, height: size.height),
+            CGRect(x: picture.maxX, y: 0, width: size.width - picture.maxX, height: size.height),
+            CGRect(x: picture.minX, y: 0, width: picture.width, height: picture.minY),
+            CGRect(x: picture.minX, y: picture.maxY, width: picture.width, height: size.height - picture.maxY),
+        ]
+        ZStack(alignment: .topLeading) {
+            ForEach(bars.indices, id: \.self) { i in
+                Rectangle()
+                    .fill(.black.opacity(1 - Self.barGlow))
+                    .frame(width: max(0, bars[i].width), height: max(0, bars[i].height))
+                    .offset(x: bars[i].minX, y: bars[i].minY)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 }

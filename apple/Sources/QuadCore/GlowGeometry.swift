@@ -82,27 +82,6 @@ public enum GlowGeometry {
         }
     }
 
-    /// A cropped tile's own glow, for its bars alone: its slot taken as the whole view, with the
-    /// usual margin, so no other tile's light reaches it. `slot` and `picture` are in view points;
-    /// the rects are on a canvas of `canvas` pixels, as GlowRenderer takes them. The picture
-    /// lights each side where a bar is cut away; nil when it has none. `slotOnCanvas` is the slot
-    /// on that canvas, and `offset` where the canvas's origin lies on the wall's canvas for a
-    /// view of `size` (GlowRenderer.Bars).
-    public static func barGlow(slot: CGRect, picture: CGRect, in size: CGSize)
-        -> (canvas: CGSize, wash: CGRect, spill: CGRect, tile: CGRect, sides: Set<Side>, slotOnCanvas: CGRect, offset: CGPoint)? {
-        let local = picture.offsetBy(dx: -slot.minX, dy: -slot.minY)
-        var sides: Set<Side> = []
-        if local.minY > 1 { sides.insert(.top) }
-        if slot.height - local.maxY > 1 { sides.insert(.bottom) }
-        if local.minX > 1 { sides.insert(.left) }
-        if slot.width - local.maxX > 1 { sides.insert(.right) }
-        guard !sides.isEmpty else { return nil }
-        let r = rects(for: local, in: slot.size)
-        let mine = onCanvas(CGRect(origin: .zero, size: slot.size), in: slot.size), wall = onCanvas(slot, in: size)
-        return (canvas(for: slot.size), r.wash, r.spill, onCanvas(local, in: slot.size), sides, mine,
-                CGPoint(x: wall.minX - mine.minX, y: wall.minY - mine.minY))
-    }
-
     /// For the edge glow: the sides of each tile that face an empty strip, and only the tiles with
     /// one. A side faces a strip when the band from it out to the view's edge, along the side's
     /// length, is deeper than a point and holds no other tile; a side against another tile, or
