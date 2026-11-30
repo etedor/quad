@@ -11,12 +11,6 @@ struct PlaygroundApp: App {
     @State private var tiles = WallModel.slots.map { TileModel(slot: $0, base: ServerURL.fallback) }
     @AppStorage(cropBarsKey) private var cropBars = true
     @AppStorage(barGlowKey) private var barGlow = BarShade.defaultGlow
-    @AppStorage(barsShareLightKey) private var barsShareLight = true
-
-    init() {
-        // the playground shows the bars taking the strips' light unless turned off
-        UserDefaults.standard.register(defaults: [barsShareLightKey: true])
-    }
 
     var body: some Scene {
         Window("Quad Playground", id: "wall") {
@@ -29,7 +23,6 @@ struct PlaygroundApp: App {
         .commands {
             CommandMenu("Video") {
                 Toggle("Crop Black Bars", isOn: $cropBars)
-                Toggle("Bars Share the Strips' Light", isOn: $barsShareLight)
             }
         }
         // how much glow shows through cropped bars, to settle the app's value by eye

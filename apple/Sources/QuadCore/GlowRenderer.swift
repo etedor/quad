@@ -57,10 +57,8 @@ public final class GlowRenderer {
     /// The feather, in canvas pixels, inside a tile's side where its light is cut off after the
     /// blur: a pixel, as the canvas's own antialiasing.
     static let cutFeather: Float = 1
-    /// Whether each tile's light is cut off after the blur past its sides that face no strip, so
-    /// none reaches a cropped neighbour's bars. Off, the bars take the same light as the strips
-    /// beside them, neighbours' included, with no step at the slot's edge.
-    public var occludeAfterBlur = true
+    /// Off, the light is cut only before the blur, as it was; tests compare the two.
+    var occludeAfterBlur = true
     private var pool: (size: CGSize, pool: CVPixelBufferPool)?
     // CA may still show the previous surfaces; holding them stops the pool handing them out again
     private var recent: [CVPixelBuffer] = []
