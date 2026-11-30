@@ -1,20 +1,38 @@
-import AppKit
 import QuadCore
 import SwiftUI
 import Zones
+#if canImport(AppKit)
+import AppKit
+#else
+import UIKit
+#endif
 
+// the web UI's --twitch purple; on dark, its lighter mix with white (--accent-ink there)
+private let purpleOnDark = (0xBD / 255.0, 0x91 / 255.0, 0xFF / 255.0), purpleOnLight = (0x91 / 255.0, 0x47 / 255.0, 0xFF / 255.0)
+
+#if canImport(AppKit)
 extension NSColor {
-    /// The web UI's --twitch purple; on dark, its lighter mix with white (--accent-ink there).
     static let quadPurple = NSColor(name: "QuadPurple") { appearance in
-        appearance.bestMatch(from: [.darkAqua, .vibrantDark]) != nil
-            ? NSColor(srgbRed: 0xBD / 255, green: 0x91 / 255, blue: 0xFF / 255, alpha: 1)
-            : NSColor(srgbRed: 0x91 / 255, green: 0x47 / 255, blue: 0xFF / 255, alpha: 1)
+        let c = appearance.bestMatch(from: [.darkAqua, .vibrantDark]) != nil ? purpleOnDark : purpleOnLight
+        return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
     }
 }
 
 extension Color {
     static let quadPurple = Color(nsColor: .quadPurple)
 }
+#else
+extension UIColor {
+    static let quadPurple = UIColor { traits in
+        let c = traits.userInterfaceStyle == .dark ? purpleOnDark : purpleOnLight
+        return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+    }
+}
+
+extension Color {
+    static let quadPurple = Color(uiColor: .quadPurple)
+}
+#endif
 
 /// A layout's streams as rounded rects, scaled as one to fit the rect and centred in it, without
 /// the bars around them, so every stream keeps its 16:9 shape whatever the window's size.
@@ -46,8 +64,14 @@ enum LayoutThumbnail {
             .frame(width: 22, height: 16)
             .environment(\.colorScheme, scheme))
         r.scale = 2
+        #if canImport(AppKit)
         guard let image = r.nsImage else { return Image(systemName: "rectangle.split.2x2") }
         image.accessibilityDescription = WallModel.title(l)
         return Image(nsImage: image)
+        #else
+        guard let image = r.uiImage else { return Image(systemName: "rectangle.split.2x2") }
+        image.accessibilityLabel = WallModel.title(l)
+        return Image(uiImage: image)
+        #endif
     }
 }

@@ -1,8 +1,8 @@
 import QuadCore
 import SwiftUI
 
-/// The server this Apple TV uses: one found by discovery, or a typed base URL.
-struct TVServerSettings: View {
+/// The server this device uses: one found by discovery, or a typed base URL.
+struct ServerSettings: View {
     let address: ServerAddress
     let browser: ServerBrowser
     @Environment(\.dismiss) private var dismiss

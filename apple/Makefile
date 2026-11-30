@@ -3,7 +3,7 @@ CONFIG ?= release
 PRODUCT ?= Quad
 APP := build/Quad.app
 
-.PHONY: app run playground tv-project tv tv-install tv-test sweep bench bench-accept clean
+.PHONY: app run playground tv-project tv tv-install tv-test ios ios-install ios-test sweep bench bench-accept clean
 
 # an ad hoc signature is enough for a build that never leaves this Mac
 app:
@@ -48,6 +48,30 @@ tv: tv-project
 tv-install: tv
 	xcrun devicectl device install app --device $(TV_ID) $(TV_APP)
 	xcrun devicectl device process launch --device $(TV_ID) net.et42.quad
+
+# the iOS app, signed the same way; IOS_ID is the iPhone's UDID from `xcrun devicectl list devices`
+IOS_APP := .build/ios/Build/Products/Release-iphoneos/Quad.app
+IOS_ID ?=
+
+ios: tv-project
+	@test -n "$(QUAD_TEAM)" || { echo 'set QUAD_TEAM to the signing team ID'; exit 1; }
+	@test -n "$(IOS_ID)" || { echo 'set IOS_ID to the device UDID'; exit 1; }
+	xcodebuild -project Quad.xcodeproj -scheme QuadiOS -destination 'platform=iOS,id=$(IOS_ID)' \
+		-configuration Release -derivedDataPath .build/ios \
+		-allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+		QUAD_TEAM=$(QUAD_TEAM) build
+
+ios-install: ios
+	xcrun devicectl device install app --device $(IOS_ID) $(IOS_APP)
+	xcrun devicectl device process launch --device $(IOS_ID) net.et42.quad
+
+# the iOS UI tests tap the wall in the simulator: a tap shows the controls, a label opens its menu
+IOS_SIM ?= iPhone 18 Pro
+ios-test: tv-project
+	xcodebuild test -project Quad.xcodeproj -scheme QuadiOS \
+		-destination 'platform=iOS Simulator,name=$(IOS_SIM)' -derivedDataPath .build/iossim \
+		CODE_SIGNING_ALLOWED=NO; status=$$?; \
+	xcrun simctl shutdown all; exit $$status
 
 # the tvOS UI tests swipe with the Siri Remote in the simulator: focus between labels and bar
 TV_SIM ?= Apple TV 4K (4th generation)

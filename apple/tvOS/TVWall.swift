@@ -13,7 +13,7 @@ struct TVWall: View {
     let address: ServerAddress
     let browser: ServerBrowser
     @State private var settingsShown = false
-    @State private var feed = TVGlowFeed()
+    @State private var feed = GlowFeed()
     @Environment(\.scenePhase) private var phase
 
     private static let idleHide = 3.0
@@ -36,7 +36,7 @@ struct TVWall: View {
                     .focused($barItem, equals: Self.wake)
                     .onTapGesture { reveal() }
                 // the glow lies under all tiles, so no tile's light falls on another tile
-                TVGlowView(feed: feed)
+                GlowView(feed: feed)
                 ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
                     ForEach(model.placements.map(\.slot), id: \.self) { n in
                         VideoView(player: tiles[n - 1].player)
@@ -132,7 +132,7 @@ struct TVWall: View {
             Text(client.actionError ?? "")
         }
         .sheet(isPresented: $settingsShown) {
-            TVServerSettings(address: address, browser: browser)
+            ServerSettings(address: address, browser: browser)
         }
     }
 
@@ -271,24 +271,5 @@ struct TVTileLabel: View {
         .scaleEffect(focused ? 1.12 : 1, anchor: .topLeading)
         .animation(.easeOut(duration: 0.15), value: focused)
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// A tile's video in AVKit's own player view controller, with no controls, so the remote's
-/// presses go to the wall rather than to a transport bar. SwiftUI's VideoPlayer shows controls.
-struct VideoView: UIViewControllerRepresentable {
-    let player: AVPlayer
-
-    func makeUIViewController(context _: Context) -> AVPlayerViewController {
-        let vc = AVPlayerViewController()
-        vc.player = player
-        vc.showsPlaybackControls = false
-        vc.videoGravity = .resizeAspect
-        vc.view.isUserInteractionEnabled = false
-        return vc
-    }
-
-    func updateUIViewController(_ vc: AVPlayerViewController, context _: Context) {
-        if vc.player !== player { vc.player = player }
     }
 }
