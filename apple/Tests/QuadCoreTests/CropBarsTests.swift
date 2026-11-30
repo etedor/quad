@@ -238,3 +238,128 @@ func realBobRossFramesCropToFourByThree(_ name: String) throws {
     let r = try! #require(areas.rects[1])
     #expect(near(r, pixels(160, 0, 960, 720, in: CGSize(width: 1280, height: 720))), "\(r)")
 }
+
+/// A 64×36 video-range frame of one colour.
+private func solid(y: UInt8, cb: UInt8, cr: UInt8) -> CVPixelBuffer {
+    var buf: CVPixelBuffer?
+    CVPixelBufferCreate(nil, 64, 36, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [
+        kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
+        kCVPixelBufferMetalCompatibilityKey as String: true,
+    ] as CFDictionary, &buf)
+    let b = buf!
+    CVPixelBufferLockBaseAddress(b, [])
+    for (plane, bytes) in [(0, [y]), (1, [cb, cr])] {
+        let base = CVPixelBufferGetBaseAddressOfPlane(b, plane)!.assumingMemoryBound(to: UInt8.self)
+        let n = CVPixelBufferGetBytesPerRowOfPlane(b, plane) * CVPixelBufferGetHeightOfPlane(b, plane)
+        for i in 0..<n { base[i] = bytes[i % bytes.count] }
+    }
+    CVPixelBufferUnlockBaseAddress(b, [])
+    return b
+}
+
+/// The glow at a view point: premultiplied 0–255 RGB, as it shows over the window's black.
+private func glowRGB(_ s: IOSurface, _ p: CGPoint) -> [Double] {
+    s.lock(options: .readOnly, seed: nil)
+    defer { s.unlock(options: .readOnly, seed: nil) }
+    let k = GlowGeometry.pxPerPt, m = GlowGeometry.margin
+    let x = Int(((p.x + m) * k).rounded(.down)), y = Int(((p.y + m) * k).rounded(.down))
+    let px = (s.baseAddress + y * s.bytesPerRow).assumingMemoryBound(to: UInt8.self) + x * 4
+    return [Double(px[2]), Double(px[1]), Double(px[0])]
+}
+
+/// Renders the wall's glow for tiles in slots, each with its active area and picture, as the app
+/// does with bars cropped; `only` keeps one slot's tile and drops the rest.
+@MainActor private func wallGlow(_ size: CGSize, _ slots: [CGRect], _ active: [CGRect], _ frames: [CVPixelBuffer],
+                                 only: Int? = nil, afterBlur: Bool = true) async throws -> IOSurface {
+    let placed = slots.indices.map { (slot: $0 + 1, frame: slots[$0], active: active[$0]) }
+    let items = GlowGeometry.emitters(placed, in: size).filter { only == nil || $0.slot == only }.map { e in
+        let r = GlowGeometry.rects(for: e.picture, in: size)
+        return GlowRenderer.Item(frame: frames[e.slot - 1], wash: r.wash, spill: r.spill, tile: GlowGeometry.onCanvas(e.picture, in: size),
+                                 sides: e.sides, active: active[e.slot - 1], slot: (GlowGeometry.onCanvas(e.frame, in: size), e.slotSides))
+    }
+    let r = try #require(GlowRenderer(washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
+                                      spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)))
+    r.occludeAfterBlur = afterBlur
+    return await withCheckedContinuation { done in r.render(items, size: GlowGeometry.canvas(for: size)) { done.resume(returning: $0) } }
+}
+
+/// Four tiles in a column with strips left and right: dark blue third, bright yellow others.
+private let column = (size: CGSize(width: 1000, height: 1480),
+                      slots: (0..<4).map { CGRect(x: 180, y: 20 + Double($0) * 360, width: 640, height: 360) })
+
+@MainActor @Test func neighboursLightStopsAtACroppedTilesSlot() async throws {
+    let yellow = solid(y: 200, cb: 40, cr: 150), blue = solid(y: 70, cb: 170, cr: 112)
+    let frames = [yellow, yellow, blue, yellow], active = [whole, whole, pillarbox, whole]
+    let wall = try await wallGlow(column.size, column.slots, active, frames)
+    let alone = try await wallGlow(column.size, column.slots, active, frames, only: 3)
+    let before = try await wallGlow(column.size, column.slots, active, frames, afterBlur: false)
+    if let path = ProcessInfo.processInfo.environment["BARS_PNG"] {
+        writeColumn(wall, picture: GlowGeometry.cropped(column.slots[2], active: pillarbox), path: path)
+    }
+    // the neighbours' share of the light in tile 3's bars: what the wall adds to tile 3's own
+    func share(_ s: IOSurface, _ p: CGPoint) -> Double {
+        let a = glowRGB(s, p), b = glowRGB(alone, p)
+        return zip(a, b).map { abs($0 - $1) }.max()! / max(a.max()!, 1)
+    }
+    let slot = column.slots[2], picture = GlowGeometry.cropped(slot, active: pillarbox)
+    var leaked = 0.0
+    for y in stride(from: slot.minY + 10, to: slot.maxY, by: 40) {
+        for x in [slot.minX + 10, picture.minX - 10, picture.maxX + 10, slot.maxX - 10] {
+            let p = CGPoint(x: x, y: y)
+            #expect(share(wall, p) < 0.05, "neighbours' light in the bar at \(p): \(glowRGB(wall, p)) vs alone \(glowRGB(alone, p))")
+            leaked = max(leaked, share(before, p))
+        }
+    }
+    #expect(leaked > 0.2, "cut before the blur alone, neighbours' light shows in the bars: \(leaked)")
+}
+
+@MainActor @Test func stripsAwayFromNeighboursGlowAsBefore() async throws {
+    let colours = [solid(y: 180, cb: 60, cr: 170), solid(y: 120, cb: 160, cr: 90), solid(y: 90, cb: 110, cr: 200), solid(y: 150, cb: 140, cr: 120)]
+    let stackedActive = Array(repeating: whole, count: 4)
+    // one large above three small, with strips left and right and a thin one below
+    let wide = CGSize(width: 1600, height: 1000)
+    let oneThree = [CGRect(x: 160, y: 0, width: 1280, height: 720)]
+        + (0..<3).map { CGRect(x: 160 + Double($0) * 1280 / 3, y: 720, width: 1280 / 3, height: 240) }
+    for (size, slots, xs) in [(column.size, column.slots, [90.0, 910]), (wide, oneThree, [60.0, 1540])] {
+        let now = try await wallGlow(size, slots, stackedActive, colours)
+        let then = try await wallGlow(size, slots, stackedActive, colours, afterBlur: false)
+        for x in xs {
+            for y in stride(from: 10.0, to: size.height, by: 30) {
+                let a = glowRGB(now, CGPoint(x: x, y: y)), b = glowRGB(then, CGPoint(x: x, y: y))
+                #expect(zip(a, b).allSatisfy { abs($0 - $1) <= 2 }, "the strip at x \(x), y \(y): \(a) vs \(b)")
+            }
+        }
+    }
+}
+
+/// The column as it would show: the glow upscaled, solid tiles, the cropped tile's picture, and
+/// its bars under BarShade's default 65%.
+private func writeColumn(_ s: IOSurface, picture: CGRect, path: String) {
+    let size = column.size, slots = column.slots
+    s.lock(options: .readOnly, seed: nil)
+    defer { s.unlock(options: .readOnly, seed: nil) }
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let glow = CGContext(data: s.baseAddress, width: s.width, height: s.height, bitsPerComponent: 8, bytesPerRow: s.bytesPerRow,
+                         space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!.makeImage()!
+    let screen = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                           space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    screen.setFillColor(CGColor(gray: 0, alpha: 1))
+    screen.fill(CGRect(origin: .zero, size: size))
+    screen.interpolationQuality = .high
+    let m = GlowGeometry.margin
+    screen.draw(glow, in: CGRect(x: -m, y: -m, width: size.width + 2 * m, height: size.height + 2 * m))
+    func flip(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: size.height - r.maxY, width: r.width, height: r.height) }
+    for (i, f) in slots.enumerated() where i != 2 {
+        screen.setFillColor(CGColor(srgbRed: 0.85, green: 0.78, blue: 0.2, alpha: 1))
+        screen.fill(flip(f))
+    }
+    let slot = slots[2]
+    screen.setFillColor(CGColor(gray: 0, alpha: 0.35))
+    screen.fill(flip(CGRect(x: slot.minX, y: slot.minY, width: picture.minX - slot.minX, height: slot.height)))
+    screen.fill(flip(CGRect(x: picture.maxX, y: slot.minY, width: slot.maxX - picture.maxX, height: slot.height)))
+    screen.setFillColor(CGColor(srgbRed: 0.2, green: 0.3, blue: 0.6, alpha: 1))
+    screen.fill(flip(picture))
+    let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, screen.makeImage()!, nil)
+    CGImageDestinationFinalize(dest)
+}
