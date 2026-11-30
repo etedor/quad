@@ -53,8 +53,26 @@ final class FocusTests: XCTestCase {
         XCTAssertEqual(focused(), left, "\(kind): up from the bar returns to the item it left")
     }
 
+    /// As on a television left alone: the controls hide, then a click wakes them, focus lands on
+    /// a control, and a swipe moves it on.
+    private func wakeFromHidden(kind: String, press: XCUIRemote.Button) {
+        continueAfterFailure = false
+        app.launchArguments = ["-sig", "none", "-kind", kind]
+        app.launch()
+        sleep(5)  // past the 3 s idle hide
+        remote.press(press)
+        let first = focused()
+        XCTAssertTrue(first == "label" || named.contains(first), "\(kind): after waking, focus is on \(first)")
+        for _ in 0..<3 where !bar.contains(focused()) { remote.press(.down) }
+        XCTAssertTrue(bar.contains(focused()), "\(kind): down after waking ends on \(focused())")
+        remote.press(.up)
+        XCTAssertNotEqual(focused(), "none", "\(kind): up from the bar after waking")
+    }
+
     func testFourEqual() { crossBothWays(kind: "4 streams, 4 large") }
     func testOneLargeThreeSmall() { crossBothWays(kind: "4 streams, 1 large") }
     func testFourEqualListen() { listenThenBar(kind: "4 streams, 4 large") }
     func testOneLargeThreeSmallListen() { listenThenBar(kind: "4 streams, 1 large") }
+    func testWakeWithSelect() { wakeFromHidden(kind: "4 streams, 4 large", press: .select) }
+    func testWakeWithSwipe() { wakeFromHidden(kind: "4 streams, 4 large", press: .right) }
 }
