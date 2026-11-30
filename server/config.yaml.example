@@ -55,6 +55,13 @@ priorities:
         - esports_channel
       rulesets: [global, tournament]
 
+  60:
+    # the most watched live streamer in a Twitch category (see README, Category Groups)
+    - categories: [Marathon]
+      rulesets: [global]
+      pick: 1
+      min_viewers: 50
+
   10:
     # low priority fallback streams
     - urls:

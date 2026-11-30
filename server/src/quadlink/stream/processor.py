@@ -2,16 +2,20 @@
 
 import asyncio
 import random
+from dataclasses import dataclass
 
 import structlog
 
-from quadlink.config.models import Config
+from quadlink.config.models import Config, StreamGroup
+from quadlink.explore import Directory, DirectoryError, Sort
+from quadlink.explore import Stream as Listed
 from quadlink.stream.fetcher import LookupFailed, StreamlinkFetcher
 from quadlink.stream.filters import StreamFilter
 from quadlink.stream.source import SourceChecker
 from quadlink.types import (
     ChannelState,
     ChannelStatus,
+    Metadata,
     PrioritizedStream,
     Stream,
     channel_login,
@@ -23,6 +27,36 @@ logger = structlog.get_logger()
 # priority of a channel added beside the config; it reaches the quad only pinned,
 # so its priority never competes
 EXTRA_PRIORITY = 0
+# a category pick stays while it ranks this high in its category by viewers
+STICKY_RANK = 3
+
+
+@dataclass(frozen=True)
+class CategoryEntry:
+    """A config group's categories, which pick streamers at the group's priority.
+
+    Attributes:
+        key: Identifies the entry across refreshes and config reloads.
+    """
+
+    key: tuple[object, ...]
+    priority: int
+    categories: tuple[str, ...]
+    rulesets: list[str]
+    pick: int
+    min_viewers: int | None
+
+    @classmethod
+    def of(cls, priority: int, index: int, group: StreamGroup) -> "CategoryEntry":
+        categories = tuple(group.categories)
+        return cls(
+            key=(priority, index, categories),
+            priority=priority,
+            categories=categories,
+            rulesets=group.rulesets,
+            pick=group.pick,
+            min_viewers=group.min_viewers,
+        )
 
 
 class StreamProcessor:
@@ -33,6 +67,7 @@ class StreamProcessor:
         config: Config,
         max_concurrent: int = 4,
         lookup_timeout: float | None = None,
+        directory: Directory | None = None,
     ):
         """
         Initialize stream processor.
@@ -41,8 +76,11 @@ class StreamProcessor:
             config: Application configuration
             max_concurrent: Maximum concurrent stream fetches
             lookup_timeout: Seconds before one stream lookup is abandoned (None waits forever)
+            directory: Twitch's category listings; without one, category groups pick nothing
         """
         self.config = config
+        self.lookup_timeout = lookup_timeout
+        self.directory = directory
         self.fetcher = StreamlinkFetcher(
             proxy_playlist=config.proxy_playlist,
             low_latency=config.low_latency,
@@ -75,6 +113,13 @@ class StreamProcessor:
         self.extras: frozenset[str] = frozenset()
         # configured channels the operator dropped on a tile: they pass their rules
         self.held: frozenset[str] = frozenset()
+        # channels on screen, and channels holding a tile: a category picks neither
+        self.on_wall: frozenset[str] = frozenset()
+        self.holders: frozenset[str] = frozenset()
+        # category entry key -> its picks, kept across refreshes for stickiness
+        self.picks: dict[tuple[object, ...], list[str]] = {}
+        # channel -> priority of the category entry that picked it this run
+        self._picked: dict[str, int] = {}
 
     def close(self) -> None:
         """Release the lookup threads; a lookup still running finishes on its own."""
@@ -99,6 +144,8 @@ class StreamProcessor:
                 for url in group.urls:
                     priorities.setdefault(channel_login(url), []).append(priority)
 
+        for channel, priority in self._picked.items():
+            priorities.setdefault(channel, [priority])
         for channel in sorted(self.extras):
             priorities.setdefault(channel, [])
 
@@ -154,6 +201,7 @@ class StreamProcessor:
         self._streams.clear()
         self._failures.clear()
         self._accepted.clear()
+        self._picked.clear()
 
         entries = [
             (priority, url, group.rulesets)
@@ -162,6 +210,9 @@ class StreamProcessor:
             for url in group.urls
         ]
         configured = {channel_login(url) for _, url, _ in entries}
+        for _, url, _ in entries:
+            self._start_lookup(url)
+        entries += await self._pick_from_categories(configured)
         entries += [
             (EXTRA_PRIORITY, f"https://twitch.tv/{channel}", [])
             for channel in sorted(self.extras - configured)
@@ -279,6 +330,119 @@ class StreamProcessor:
             self._unresolved.add(channel)
             self._failures.setdefault(channel, str(e))
             return None
+
+    @property
+    def picked(self) -> set[str]:
+        """Every channel a category entry holds as its pick."""
+        return {c for picks in self.picks.values() for c in picks}
+
+    def category_entries(self) -> list[CategoryEntry]:
+        """The config's category groups, highest priority first, then in config order."""
+        return [
+            CategoryEntry.of(priority, index, group)
+            for priority in sorted(self.config.priorities, reverse=True)
+            for index, group in enumerate(self.config.priorities[priority])
+            if group.categories
+        ]
+
+    async def _pick_from_categories(self, configured: set[str]) -> list[tuple[int, str, list[str]]]:
+        """Choose each category entry's picks and return them as lookup entries.
+
+        Every entry first keeps its sticky picks, so a higher entry never takes a
+        lower one's current pick; then each fills its places, highest priority first.
+        """
+        category_entries = self.category_entries()
+        names = sorted({c for e in category_entries for c in e.categories})
+        found = await asyncio.gather(*(self._listing(name) for name in names))
+        listings = dict(zip(names, found, strict=True))
+
+        taken: set[str] = set()
+        chosen: dict[tuple[object, ...], list[str]] = {}
+        for entry in category_entries:
+            failed = any(listings[c] is None for c in entry.categories)
+            kept = [
+                channel
+                for channel in self.picks.get(entry.key, [])
+                # the operator's drop outranks the category's rules, as for any channel;
+                # a failed listing cannot tell, so the previous pick stands
+                if channel in self.held or failed or self._sticks(channel, entry, listings)
+            ]
+            kept = [c for c in kept if c not in taken and c not in configured][: entry.pick]
+            taken.update(kept)
+            chosen[entry.key] = kept
+        for entry in category_entries:
+            if any(listings[c] is None for c in entry.categories):
+                continue
+            picks = chosen[entry.key]
+            ranked = sorted(
+                (s for c in entry.categories for s in listings[c] or []),
+                key=lambda s: s.viewers,
+                reverse=True,
+            )
+            busy = taken | configured | self.on_wall | self.holders
+            for listed in ranked:
+                if len(picks) >= entry.pick:
+                    break
+                if listed.login not in busy and self._passes(listed, entry):
+                    picks.append(listed.login)
+                    taken.add(listed.login)
+                    busy.add(listed.login)
+
+        self.picks = chosen
+        lookups = []
+        for entry in category_entries:
+            for channel in chosen[entry.key]:
+                self._picked.setdefault(channel, entry.priority)
+                url = f"https://twitch.tv/{channel}"
+                self._start_lookup(url)
+                lookups.append(
+                    (entry.priority, url, [] if channel in self.held else entry.rulesets)
+                )
+        return lookups
+
+    async def _listing(self, name: str) -> list[Listed] | None:
+        """A category's live streams, most viewers first; None when Twitch did not answer.
+
+        A category Twitch does not know lists nothing.
+        """
+        if self.directory is None:
+            return []
+        try:
+            async with asyncio.timeout(self.lookup_timeout):
+                found = await self.directory.search(name)
+                category = next((c for c in found if c.name.lower() == name.lower()), None)
+                listing = None
+                if category is not None:
+                    listing = await self.directory.streams(category.id, Sort.VIEWERS)
+        except (DirectoryError, TimeoutError) as e:
+            logger.warning(
+                "category lookup failed, its picks stay", category=name, error=str(e) or "timeout"
+            )
+            return None
+        if listing is None:
+            logger.warning("category not found on Twitch", category=name)
+            return []
+        return listing.streams
+
+    def _sticks(
+        self, channel: str, entry: CategoryEntry, listings: dict[str, list[Listed] | None]
+    ) -> bool:
+        """The pick is live in one of the entry's categories, near its top, and passes."""
+        for category in entry.categories:
+            ranked = listings[category] or []
+            for rank, listed in enumerate(ranked):
+                if listed.login == channel:
+                    return rank < STICKY_RANK and self._passes(listed, entry)
+        return False
+
+    def _passes(self, listed: Listed, entry: CategoryEntry) -> bool:
+        if entry.min_viewers is not None and listed.viewers < entry.min_viewers:
+            return False
+        stream = Stream(
+            url=f"https://twitch.tv/{listed.login}",
+            metadata=Metadata(listed.display_name, listed.category, listed.title),
+        )
+        return self.filter.apply_filters(stream, entry.rulesets)[0]
 
     async def look_up(self, channel: str) -> Stream | None:
         """One lookup of a channel outside any run."""
