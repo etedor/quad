@@ -82,6 +82,22 @@ public enum GlowGeometry {
         }
     }
 
+    /// A cropped tile's own glow, for its bars alone: its slot taken as the whole view, with the
+    /// usual margin, so no other tile's light reaches it. `slot` and `picture` are in view points;
+    /// the rects are on a canvas of `canvas` pixels, as GlowRenderer takes them. The picture
+    /// lights each side where a bar is cut away; nil when it has none.
+    public static func barGlow(slot: CGRect, picture: CGRect) -> (canvas: CGSize, wash: CGRect, spill: CGRect, tile: CGRect, sides: Set<Side>)? {
+        let size = slot.size, local = picture.offsetBy(dx: -slot.minX, dy: -slot.minY)
+        var sides: Set<Side> = []
+        if local.minY > 1 { sides.insert(.top) }
+        if size.height - local.maxY > 1 { sides.insert(.bottom) }
+        if local.minX > 1 { sides.insert(.left) }
+        if size.width - local.maxX > 1 { sides.insert(.right) }
+        guard !sides.isEmpty else { return nil }
+        let r = rects(for: local, in: size)
+        return (canvas(for: size), r.wash, r.spill, onCanvas(local, in: size), sides)
+    }
+
     /// For the edge glow: the sides of each tile that face an empty strip, and only the tiles with
     /// one. A side faces a strip when the band from it out to the view's edge, along the side's
     /// length, is deeper than a point and holds no other tile; a side against another tile, or
