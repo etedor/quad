@@ -188,7 +188,7 @@ struct CroppedVideo: View {
 
     /// How much of the glow shows in the cut-away bars, against the strips outside the tiles:
     /// dimmer there, the bars still read as part of the tile's 16:9 frame.
-    static let barGlow = 0.4
+    static let barGlow = 0.65
     /// How far, in points, the dimming fades in from the picture's edge, so it leaves no line.
     static let barFeather = 12.0
 
