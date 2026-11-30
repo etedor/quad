@@ -291,9 +291,14 @@ class Daemon:
             if self._config_hash is not None:
                 logger.info("config changed, reloading")
             self._config_hash = config_hash
+            picks = {} if self.processor is None else self.processor.picks
             if self.processor is not None:
                 self.processor.close()
-            self.processor = StreamProcessor(config, lookup_timeout=config.lookup_timeout)
+            self.processor = StreamProcessor(
+                config, lookup_timeout=config.lookup_timeout, directory=self.directory
+            )
+            # a reload keeps the category picks its entries still have, as it keeps tiles
+            self.processor.picks = picks
             self.viewers.provider = provider_for(config, self._stats_client)
 
         assert self.processor is not None
@@ -308,6 +313,8 @@ class Daemon:
             self._start_viewer_counts(config)
         looked_up, held = self.overrides.extras, _dropped(self.overrides)
         self.processor.extras, self.processor.held = looked_up, held
+        self.processor.on_wall = frozenset(c for c in self.quad_state.channels if c)
+        self.processor.holders = frozenset(self.overrides.pins)
         candidates = await self.processor.process_stream_groups()
         # a channel placed while these lookups ran is not among them, or not past its
         # rules: its placement's pooling stands until the next refresh
@@ -339,7 +346,7 @@ class Daemon:
                 )
 
         overrides, state = actions.drop_unconfigured(
-            self.overrides, self.quad_state, configured_channels(config) | self.overrides.extras
+            self.overrides, self.quad_state, self._known(config) | self.overrides.extras
         )
         # an empty pool usually means every lookup failed (network or proxy down),
         # which must not run out the grace of every hold
@@ -368,7 +375,7 @@ class Daemon:
             return
         # a source's name may also be some Twitch user's login
         sources = {source.name for source in config.sources}
-        channels = sorted((configured_channels(config) | self.overrides.extras) - sources)
+        channels = sorted((self._known(config) | self.overrides.extras) - sources)
         self._viewers_task = asyncio.create_task(self._viewer_counts(channels))
 
     async def _viewer_counts(self, channels: list[str]) -> None:
@@ -541,7 +548,12 @@ class Daemon:
     def _configured(self) -> set[str]:
         if self._config is None or self.processor is None:
             raise OverrideError("no config is loaded yet: wait for the first refresh")
-        return configured_channels(self._config)
+        return self._known(self._config)
+
+    def _known(self, config: Config) -> set[str]:
+        """Channels the config names, and its categories' current picks."""
+        picked = self.processor.picked if self.processor is not None else set()
+        return configured_channels(config) | picked
 
     def _apply(self, overrides: Overrides, state: QuadState | None = None) -> None:
         # swap moves channels between slots ahead of the recompose that seats them

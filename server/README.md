@@ -99,6 +99,28 @@ See `config.yaml.example` for complete reference.
 
 `log_level` sets the minimum level the daemon logs (`debug`, `info`, `warning` or `error`; default `info`). A change to it takes effect on the next config reload, without a restart. The `--log-level` CLI flag (and NixOS module's `logLevel` option) takes priority over it when set.
 
+### Category Groups
+
+A stream group can list Twitch categories in `categories`, in addition to `urls` or in place of them. Use the category name that Explore shows. At each refresh, the daemon picks live streamers from these categories for the group:
+
+```yaml
+priorities:
+  60:
+    - categories: [Marathon]
+      rulesets: [global]   # the same filters as for named channels
+      pick: 1              # streamers taken from the group (1 to 4, default 1)
+      min_viewers: 50      # fewest viewers a pick needs (default: no minimum)
+```
+
+The daemon picks a streamer by these rules:
+
+1. It gets the live streams of each category, with the most viewers first.
+2. It applies the group's rulesets and `min_viewers`.
+3. It does not pick a channel that is on the quad or holds a tile. It does not pick a channel that another category group picked, or a channel that the config names in `urls`.
+4. It keeps the current pick while the pick is live, stays in the category, passes the filters and is in the top 3 of the category by viewers. Otherwise, it picks the remaining streamer with the most viewers.
+
+A pick is a candidate at the group's priority. All bonuses and penalties apply to it. On the dashboard, a pick shows as a configured channel, and you can lock, swap or place it. A hard lock keeps a pick when it does not obey rule 4. If Twitch does not answer for a category, the group keeps its last pick.
+
 ### Viewer Counts
 
 The dashboard shows the viewer count and the start time of each live channel.
@@ -201,7 +223,7 @@ The snapshot has `"v": 1`. The version changes when the shape changes. The snaps
 - `refreshed_at`: the time of the last channel lookup (seconds since the epoch), or `null`.
 - `quadstream`: the QuadStream login (`off`, `pending`, `logged in` or `failed`).
 - `slots`: for each slot, `channel`, `display_name`, `title`, `category`, `viewers`, `started_at`, `pinned`, `reserved_for` and `still` (the still URL). An empty slot has `null` values.
-- `channels`: for each configured channel, `channel`, `display_name`, `title`, `category`, `viewers`, `started_at`, `state`, `slot`, `pin_slot`, `benched`, `priorities`, `priority`, `reason` and `thumbnail`.
+- `channels`: for each configured channel and each category pick, `channel`, `display_name`, `title`, `category`, `viewers`, `started_at`, `state`, `slot`, `pin_slot`, `benched`, `priorities`, `priority`, `reason` and `thumbnail`.
 - `viewers` and `started_at` (seconds since the epoch) come from the [viewer counts](#viewer-counts). They are `null` if the channel is offline or the provider has no value for it.
 
 The body of an action is a JSON object with an `action` and its parameters, and no other keys:

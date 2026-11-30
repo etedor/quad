@@ -37,6 +37,7 @@ from quadlink.stream.fetcher import LookupFailed
 from quadlink.types import ChannelState, Metadata, Quad, Stream, channel_login
 from quadlink.viewers import Stats
 from quadlink.webui import TOKEN_HEADER, WebUI
+from tests.test_stream.test_categories import World, listed
 
 CHANNELS = ("a", "b", "c", "d")
 # "e" is configured but offline until a test brings it live
@@ -1571,6 +1572,72 @@ class TestSoftHolds:
         assert first.overrides.holds == {1: Hold("e", "b", soft=True, priority=100)}
         second = make_daemon()
         assert second.overrides == first.overrides
+
+
+class TestCategoryPicks:
+    """A category group beside the named channels; its pick competes like any channel."""
+
+    @pytest.fixture
+    def world(self, config_path: Path, twitch: Twitch) -> World:
+        write_config(
+            config_path,
+            priorities={100: [{"urls": ["a", "b", "c"]}], 60: [{"categories": ["Marathon"]}]},
+        )
+        world = World()
+        world.put("Marathon", listed("runner", 500))
+        twitch.go_live("runner", category="Marathon")
+        return world
+
+    async def _refreshed(self, make_daemon: Callable[..., Daemon], world: World) -> Daemon:
+        daemon = make_daemon()
+        daemon.directory = world  # type: ignore[assignment]
+        return daemon
+
+    async def test_a_pick_is_a_live_channel_on_the_dashboard(self, make_daemon, world):
+        daemon = await self._refreshed(make_daemon, world)
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+        [row] = [c for c in daemon.snapshot().channels if c.channel == "runner"]
+        assert (row.state, row.extra) == (DashboardState.IN_QUAD, False)
+
+    async def test_a_locked_pick_keeps_its_hold_through_refreshes(self, make_daemon, world):
+        daemon = await self._refreshed(make_daemon, world)
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            slot = daemon.quad_state.positions["runner"]
+            await daemon.lock(slot, soft=False)
+            await loops.refresh()
+            # out of its category's top three, the drop still holds it
+            world.put(
+                "Marathon", *(listed(f"r{n}", 900 - n) for n in range(3)), listed("runner", 1)
+            )
+            await loops.refresh()
+        assert daemon.overrides.holds[slot].holder == "runner"
+        assert store_channels(daemon)[slot] == "runner"
+
+    async def test_placing_a_pick_needs_no_outside_lookup(self, make_daemon, world):
+        daemon = await self._refreshed(make_daemon, world)
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            on = daemon.quad_state.positions["runner"]
+            await daemon.place("runner", (on + 1) % 4)
+            await settle()
+        assert not daemon.overrides.extras
+        assert store_channels(daemon)[(on + 1) % 4] == "runner"
+
+    async def test_a_config_reload_keeps_the_pick(self, make_daemon, world, config_path):
+        daemon = await self._refreshed(make_daemon, world)
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            # the pick is now second: a fresh pick would take the top one
+            world.put("Marathon", listed("leader", 900), listed("runner", 500))
+            write_config(
+                config_path,
+                priorities={100: [{"urls": ["a", "b", "c"]}], 60: [{"categories": ["Marathon"]}]},
+                stability_bonus=31,
+            )
+            await loops.refresh()
+        assert "runner" in store_channels(daemon) and "leader" not in store_channels(daemon)
 
 
 SKY_URL = "http://cam.lan:8095/live.m3u8"

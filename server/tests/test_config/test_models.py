@@ -349,3 +349,23 @@ class TestTwitchAPI:
         assert config.twitch_api is not None
         assert config.twitch_api.client_secret is None
         assert any("Twitch client secret" in log["event"] for log in logs)
+
+
+class TestCategoryGroups:
+    def test_a_group_may_list_only_categories(self):
+        group = StreamGroup(categories=["Marathon"])
+        assert (group.urls, group.pick, group.min_viewers) == ([], 1, None)
+
+    def test_a_group_needs_urls_or_categories(self):
+        with pytest.raises(ValidationError, match="urls, categories or both"):
+            StreamGroup(rulesets=["global"])
+
+    @pytest.mark.parametrize("option", [{"pick": 2}, {"min_viewers": 10}])
+    def test_category_options_need_categories(self, option):
+        with pytest.raises(ValidationError, match="only to a group with categories"):
+            StreamGroup(urls=["a"], **option)
+
+    @pytest.mark.parametrize("option", [{"pick": 0}, {"pick": 5}, {"min_viewers": -1}])
+    def test_category_options_have_ranges(self, option):
+        with pytest.raises(ValidationError):
+            StreamGroup(categories=["Marathon"], **option)

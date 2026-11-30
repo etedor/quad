@@ -114,15 +114,35 @@ class Ruleset(BaseModel):
 
 
 class StreamGroup(BaseModel):
-    """Group of stream URLs with associated rulesets.
+    """Group of streams with associated rulesets: named channels, Twitch categories, or both.
 
     Attributes:
         urls: List of Twitch usernames or URLs.
+        categories: Twitch category names, as Explore shows them; each refresh picks
+            live streamers from them, most viewers first.
         rulesets: Names of rulesets to apply to these streams.
+        pick: Streamers taken from the categories.
+        min_viewers: Fewest viewers a category's streamer needs to be picked.
     """
 
-    urls: list[str]
+    urls: list[str] = Field(default_factory=list)
+    categories: list[str] = Field(default_factory=list)
     rulesets: list[str] = Field(default_factory=list)
+    pick: int = Field(default=1, ge=1, le=4)
+    min_viewers: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def validate_sources(self) -> "StreamGroup":
+        """A group names channels or categories; pick and min_viewers need categories.
+
+        Raises:
+            ValueError: The group lists neither, or sets a category option without categories.
+        """
+        if not self.urls and not self.categories:
+            raise ValueError("a stream group needs urls, categories or both")
+        if not self.categories and self.model_fields_set & {"pick", "min_viewers"}:
+            raise ValueError("pick and min_viewers apply only to a group with categories")
+        return self
 
 
 class Source(BaseModel):

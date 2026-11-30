@@ -344,6 +344,7 @@ class WebUI:
                         "block_categories",
                         "block_titles",
                         "urls",
+                        "categories",
                         "rulesets",
                     ):
                         result[k] = []
