@@ -9,7 +9,11 @@ public final class GlowProbe {
     public private(set) var active = CGRect(x: 0, y: 0, width: 1, height: 1)
     /// The frame's width over its height, in pixels; the streams' pixels are square.
     public private(set) var aspect = 16.0 / 9
+    /// The standard shape whose bars the frame shows (ActiveArea.snap), in texture coordinates,
+    /// held steady by its own tracker: dark picture beside the bars moves `active` but not this.
+    public private(set) var standard = CGRect(x: 0, y: 0, width: 1, height: 1)
     private var tracker = ActiveAreaTracker()
+    private var standardTracker = ActiveAreaTracker()
     private var last: Date?
 
     public init() {}
@@ -20,7 +24,9 @@ public final class GlowProbe {
         last = now
         guard let grid = LumaGrid(frame) else { return }
         aspect = Double(CVPixelBufferGetWidth(frame)) / Double(max(1, CVPixelBufferGetHeight(frame)))
-        active = tracker.update(ActiveArea.detect(grid))
+        let found = ActiveArea.detect(grid)
+        active = tracker.update(found)
+        standard = standardTracker.update(ActiveArea.snap(found, aspect: aspect))
     }
 }
 
@@ -67,23 +73,32 @@ public struct LumaGrid {
 
 public enum ActiveArea {
     /// A bar's rows or columns are near black and nearly uniform.
-    static let dark: Float = 0.06, flat: Float = 0.015
+    static let dark: Float = 0.06, flat: Float = 0.01
+    /// How far a bar's rows or columns may differ in mean from the one at the frame's edge.
+    static let sameBlack: Float = 0.02
     /// Bars may take at most this share of either axis; more reads as a dark scene, not bars.
     static let maxBars = 0.5
 
     /// The active picture inside the bars at the frame's edges, in texture coordinates; the whole
     /// frame when the bars found would leave less than half of either axis.
     public static func detect(_ g: LumaGrid) -> CGRect {
-        func isBar(_ cells: [Float]) -> Bool {
+        func stats(_ cells: [Float]) -> (mean: Float, sd: Float) {
             let mean = cells.reduce(0, +) / Float(cells.count)
-            let sd = sqrt(cells.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(cells.count))
-            return mean < dark && sd < flat
+            return (mean, sqrt(cells.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(cells.count)))
         }
         func row(_ y: Int) -> [Float] { (0..<g.width).map { g[x: $0, y: y] } }
         func column(_ x: Int) -> [Float] { (0..<g.height).map { g[x: x, y: $0] } }
+        // a bar is one black from the frame's edge inward: dark picture beside it, a studio's
+        // backdrop or a night sky, is noisier and seldom the same black
         func count(_ n: Int, _ line: (Int) -> [Float], from: Int, step: Int) -> Int {
+            let edge = stats(line(from))
+            guard edge.mean < dark, edge.sd < flat else { return 0 }
             var k = 0
-            while k < n, isBar(line(from + k * step)) { k += 1 }
+            while k < n {
+                let s = stats(line(from + k * step))
+                guard s.mean < dark, s.sd < flat, abs(s.mean - edge.mean) < sameBlack else { break }
+                k += 1
+            }
             return k
         }
         let top = count(g.height, row, from: 0, step: 1)
@@ -99,34 +114,35 @@ public enum ActiveArea {
 extension ActiveArea {
     /// The standard picture shapes, width over height.
     public static let standard = [4.0 / 3, 16.0 / 9, 1.85, 2.39, 1]
-    /// How far a detected shape may be from a standard one, as a share of it.
-    static let shapeTolerance = 0.02
-    /// How far from the frame's centre a picture may sit and still count as centred, as a share
-    /// of the frame along that axis.
-    static let centreTolerance = 0.01
+    /// The share of a standard shape's bar, at its inner edge, that may hold picture. An SD
+    /// stream scaled with all 720 of its samples is about 1.37:1, not 4:3, so its picture reaches
+    /// about 10% into a 4:3 shape's bars.
+    static let barSlack = 0.2
 
-    /// The detected area snapped to the nearest standard shape within tolerance, or the whole
-    /// frame when none is: an overlay in a bar can widen the area to an odd shape, and an odd crop
-    /// looks worse than none. The snapped area keeps the detected extent across the bars, sits on
-    /// the detected centre, or the frame's when that is near, and stays inside the frame.
-    /// `aspect` is the frame's width over its height.
+    /// The standard shape whose bars the detected area leaves dark, centred in the frame: of the
+    /// shapes whose bars, less `barSlack` at their inner edge, lie inside the bars found on both
+    /// sides, the one that crops most. Dark picture beside the bars widens the bars found but
+    /// rarely enough to pass the next shape; an overlay in a bar narrows them, and leaves the
+    /// whole frame when no shape's bars fit. `aspect` is the frame's width over its height.
     public static func snap(_ r: CGRect, aspect: Double) -> CGRect {
-        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
-        guard r.width < 1 || r.height < 1, r.width > 0, r.height > 0 else { return whole }
-        let shape = r.width / r.height * aspect
-        guard let ratio = standard.min(by: { abs(shape / $0 - 1) < abs(shape / $1 - 1) }),
-              abs(shape / ratio - 1) <= shapeTolerance else { return whole }
-        func centred(_ c: Double) -> Double { abs(c - 0.5) <= centreTolerance ? 0.5 : c }
-        // a letterbox keeps its width and takes its height from the shape; a pillarbox, or bars on
-        // all sides, the other way
-        var w = r.width, h = r.height
-        if r.width >= 1 {
-            h = min(1, w * aspect / ratio)
-        } else {
-            w = min(1, h * ratio / aspect)
+        var best = CGRect(x: 0, y: 0, width: 1, height: 1), cut = 0.0
+        for ratio in standard {
+            if ratio < aspect / 1.001 {
+                // a pillarbox: bars left and right
+                let w = ratio / aspect, bar = (1 - w) / 2
+                if min(r.minX, 1 - r.maxX) >= bar * (1 - barSlack), bar > cut {
+                    best = CGRect(x: bar, y: 0, width: w, height: 1)
+                    cut = bar
+                }
+            } else if ratio > aspect * 1.001 {
+                let h = aspect / ratio, bar = (1 - h) / 2
+                if min(r.minY, 1 - r.maxY) >= bar * (1 - barSlack), bar > cut {
+                    best = CGRect(x: 0, y: bar, width: 1, height: h)
+                    cut = bar
+                }
+            }
         }
-        let x = min(max(centred(r.midX) - w / 2, 0), 1 - w), y = min(max(centred(r.midY) - h / 2, 0), 1 - h)
-        return CGRect(x: x, y: y, width: w, height: h)
+        return best
     }
 }
 

@@ -11,7 +11,8 @@ public final class ActiveAreas {
     public private(set) var rects: [Int: CGRect] = [:]
     public static let transition = 0.3
     public static let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
-    /// Snaps each settled area to a standard shape (ActiveArea.snap), for cropping.
+    /// Gives each slot its standard shape (GlowProbe.standard) rather than the area found, for
+    /// cropping.
     @ObservationIgnored public var snaps = false
     @ObservationIgnored private var probes: [Int: GlowProbe] = [:]
     @ObservationIgnored private var moves: [Int: (from: CGRect, start: Date)] = [:]
@@ -24,7 +25,7 @@ public final class ActiveAreas {
         probes[slot] = probe
         // a caller's one-second timer drifts against the probe's own interval
         probe.update(frame, now: now, every: 0.9)
-        let new = snaps ? ActiveArea.snap(probe.active, aspect: probe.aspect) : probe.active
+        let new = snaps ? probe.standard : probe.active
         guard new != rects[slot] ?? Self.whole else { return }
         moves[slot] = (current(slot, at: now), now)
         rects[slot] = new
