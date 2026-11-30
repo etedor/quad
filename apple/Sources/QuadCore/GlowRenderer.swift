@@ -45,12 +45,13 @@ public final class GlowRenderer {
     private let queue: MTLCommandQueue
     private let picture: MTLRenderPipelineState
     private let compose: MTLRenderPipelineState
+    private let composeHalf: MTLRenderPipelineState
+    private let handover: MTLRenderPipelineState
     private let cache: CVMetalTextureCache
     private let washBlur: MPSImageGaussianBlur
     private let spillBlur: MPSImageGaussianBlur
     private let washSigma: Float
     private let spillSigma: Float
-    private var canvases: Canvases?
     private var pool: (size: CGSize, pool: CVPixelBufferPool)?
     // CA may still show the previous surfaces; holding them stops the pool handing them out again
     private var recent: [CVPixelBuffer] = []
@@ -87,11 +88,15 @@ public final class GlowRenderer {
         }
         // pictures add up, so where two tiles' pictures overlap the glow takes the mean of both
         guard let cache = c, let picture = pipe("placed", "picture", [.rgba16Float, .r16Float], adding: true),
-              let compose = pipe("full", "compose", [.bgra8Unorm]) else { return nil }
+              let compose = pipe("full", "compose", [.bgra8Unorm]),
+              let composeHalf = pipe("full", "compose", [.rgba16Float]),
+              let handover = pipe("full", "handover", [.bgra8Unorm]) else { return nil }
         self.device = device
         self.queue = queue
         self.picture = picture
         self.compose = compose
+        self.composeHalf = composeHalf
+        self.handover = handover
         self.cache = cache
         washBlur = MPSImageGaussianBlur(device: device, sigma: washSigma)
         spillBlur = MPSImageGaussianBlur(device: device, sigma: spillSigma)
@@ -99,10 +104,19 @@ public final class GlowRenderer {
         self.spillSigma = spillSigma
     }
 
+    /// The most cropped tiles that get a glow of their own.
+    public static let maxOwn = 4
+
     /// Renders `items` onto a canvas of `size` pixels and hands the result to `done` on the main
     /// queue. Skips the frame while the previous one is still on the GPU.
-    public func render(_ items: [Item], size: CGSize, done: @escaping (IOSurface) -> Void) {
-        guard !busy, size.width >= 1, size.height >= 1, let c = canvases(size), let out = output(size),
+    ///
+    /// `own` lists cropped tiles, by index into `items`, with their slots on the canvas: inside a
+    /// slot the glow is that tile's alone, so no neighbour's light shows in its bars, and past the
+    /// slot it hands over to the wall's glow over `ownReach` pixels, so the two meet without a seam.
+    public func render(_ items: [Item], size: CGSize, own: [(item: Int, slot: CGRect)] = [],
+                       ownReach: Double = GlowGeometry.ownReach * GlowGeometry.pxPerPt, done: @escaping (IOSurface) -> Void) {
+        let own = Array(own.filter { items.indices.contains($0.item) }.prefix(Self.maxOwn))
+        guard !busy, size.width >= 1, size.height >= 1, let set = textures(size), let out = output(size),
               let cmd = queue.makeCommandBuffer() else { return }
         var held: [CVMetalTexture] = []
         func plane(_ buf: CVPixelBuffer, _ i: Int, _ format: MTLPixelFormat) -> MTLTexture? {
@@ -115,11 +129,57 @@ public final class GlowRenderer {
             held.append(t)
             return CVMetalTextureGetTexture(t)
         }
-        let planes = items.compactMap { item -> (MTLTexture, MTLTexture, Item)? in
+        let planes = items.map { item -> (MTLTexture, MTLTexture, Item)? in
             guard CVPixelBufferGetPlaneCount(item.frame) == 2,
                   let y = plane(item.frame, 0, .r8Unorm), let cbcr = plane(item.frame, 1, .rg8Unorm) else { return nil }
             return (y, cbcr, item)
         }
+        guard let outTex = plane(out, 0, .bgra8Unorm) else { return }
+        if own.isEmpty {
+            guard glow(cmd, planes.compactMap { $0 }, set.canvases[0], size),
+                  composed(cmd, set.canvases[0], into: outTex, compose) else { return }
+        } else {
+            guard glow(cmd, planes.compactMap { $0 }, set.canvases[0], size),
+                  composed(cmd, set.canvases[0], into: set.finals[0], composeHalf) else { return }
+            for (k, o) in own.enumerated() {
+                guard glow(cmd, [planes[o.item]].compactMap { $0 }, set.canvases[k + 1], size),
+                      composed(cmd, set.canvases[k + 1], into: set.finals[k + 1], composeHalf) else { return }
+            }
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = outTex
+            pass.colorAttachments[0].loadAction = .dontCare
+            pass.colorAttachments[0].storeAction = .store
+            guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
+            enc.setRenderPipelineState(handover)
+            var h = Handover(slots: (.zero, .zero, .zero, .zero),
+                             opts: SIMD4(Float(own.count), Float(ownReach), Float(size.width), Float(size.height)))
+            withUnsafeMutableBytes(of: &h.slots) { raw in
+                let slots = raw.bindMemory(to: SIMD4<Float>.self)
+                for (k, o) in own.enumerated() {
+                    slots[k] = SIMD4(Float(o.slot.minX), Float(o.slot.minY), Float(o.slot.maxX), Float(o.slot.maxY))
+                }
+            }
+            enc.setFragmentBytes(&h, length: MemoryLayout<Handover>.stride, index: 0)
+            for k in 0...Self.maxOwn { enc.setFragmentTexture(set.finals[min(k, own.count)], index: k) }
+            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            enc.endEncoding()
+        }
+        busy = true
+        recent.append(out)
+        if recent.count > 3 { recent.removeFirst() }
+        let frames = items.map(\.frame)
+        cmd.addCompletedHandler { [weak self] _ in
+            DispatchQueue.main.async {
+                _ = (held, frames)
+                self?.busy = false
+                if let s = CVPixelBufferGetIOSurface(out)?.takeUnretainedValue() { done(s) }
+            }
+        }
+        cmd.commit()
+    }
+
+    /// Draws the pictures onto the wash and spill canvases and blurs them.
+    private func glow(_ cmd: MTLCommandBuffer, _ planes: [(MTLTexture, MTLTexture, Item)], _ c: Canvases, _ size: CGSize) -> Bool {
         for (target, chroma, rect, sigma) in [(c.wash, c.washChroma, \Item.wash, washSigma),
                                              (c.spill, c.spillChroma, \Item.spill, spillSigma)] {
             let pass = MTLRenderPassDescriptor()
@@ -129,7 +189,7 @@ public final class GlowRenderer {
                 pass.colorAttachments[i].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
                 pass.colorAttachments[i].storeAction = .store
             }
-            guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
+            guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return false }
             enc.setRenderPipelineState(picture)
             for (y, cbcr, item) in planes {
                 let r = item[keyPath: rect], t = item.tile
@@ -161,53 +221,63 @@ public final class GlowRenderer {
         spillBlur.encode(commandBuffer: cmd, sourceTexture: c.spill, destinationTexture: c.spillOut)
         washBlur.encode(commandBuffer: cmd, sourceTexture: c.washChroma, destinationTexture: c.washChromaOut)
         spillBlur.encode(commandBuffer: cmd, sourceTexture: c.spillChroma, destinationTexture: c.spillChromaOut)
-        guard let outTex = plane(out, 0, .bgra8Unorm) else { return }
+        return true
+    }
+
+    /// Composes blurred canvases into premultiplied sRGB in `target`.
+    private func composed(_ cmd: MTLCommandBuffer, _ c: Canvases, into target: MTLTexture, _ state: MTLRenderPipelineState) -> Bool {
         let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = outTex
+        pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
-        guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
-        enc.setRenderPipelineState(compose)
+        guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return false }
+        enc.setRenderPipelineState(state)
         enc.setFragmentTexture(c.washOut, index: 0)
         enc.setFragmentTexture(c.spillOut, index: 1)
         enc.setFragmentTexture(c.washChromaOut, index: 2)
         enc.setFragmentTexture(c.spillChromaOut, index: 3)
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         enc.endEncoding()
-        busy = true
-        recent.append(out)
-        if recent.count > 3 { recent.removeFirst() }
-        let frames = items.map(\.frame)
-        cmd.addCompletedHandler { [weak self] _ in
-            DispatchQueue.main.async {
-                _ = (held, frames)
-                self?.busy = false
-                if let s = CVPixelBufferGetIOSurface(out)?.takeUnretainedValue() { done(s) }
-            }
-        }
-        cmd.commit()
+        return true
     }
 
-    private func canvases(_ size: CGSize) -> Canvases? {
-        if let c = canvases, c.size == size { return c }
+    /// The canvases for the wall and each cropped tile, and their composed glows.
+    private struct Textures {
+        let size: CGSize
+        let canvases: [Canvases]
+        let finals: [MTLTexture]
+    }
+
+    private var textureSet: Textures?
+
+    private func textures(_ size: CGSize) -> Textures? {
+        if let t = textureSet, t.size == size { return t }
         // half floats: the blur's long dim tails band in 8 bits
-        let d = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba16Float, width: Int(size.width), height: Int(size.height), mipmapped: false
-        )
-        d.usage = [.renderTarget, .shaderRead, .shaderWrite]
-        d.storageMode = .private
-        let one = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .r16Float, width: Int(size.width), height: Int(size.height), mipmapped: false
-        )
-        one.usage = d.usage
-        one.storageMode = .private
-        guard let a = device.makeTexture(descriptor: d), let b = device.makeTexture(descriptor: d),
-              let e = device.makeTexture(descriptor: d), let f = device.makeTexture(descriptor: d),
-              let g = device.makeTexture(descriptor: one), let h = device.makeTexture(descriptor: one),
-              let i = device.makeTexture(descriptor: one), let j = device.makeTexture(descriptor: one) else { return nil }
-        canvases = Canvases(size: size, wash: a, spill: b, washOut: e, spillOut: f,
-                            washChroma: g, spillChroma: h, washChromaOut: i, spillChromaOut: j)
-        return canvases
+        func make(_ format: MTLPixelFormat) -> MTLTexture? {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: Int(size.width), height: Int(size.height), mipmapped: false)
+            d.usage = [.renderTarget, .shaderRead, .shaderWrite]
+            d.storageMode = .private
+            return device.makeTexture(descriptor: d)
+        }
+        var canvases: [Canvases] = []
+        var finals: [MTLTexture] = []
+        for _ in 0...Self.maxOwn {
+            guard let a = make(.rgba16Float), let b = make(.rgba16Float), let e = make(.rgba16Float), let f = make(.rgba16Float),
+                  let g = make(.r16Float), let h = make(.r16Float), let i = make(.r16Float), let j = make(.r16Float),
+                  let final = make(.rgba16Float) else { return nil }
+            canvases.append(Canvases(size: size, wash: a, spill: b, washOut: e, spillOut: f,
+                                     washChroma: g, spillChroma: h, washChromaOut: i, spillChromaOut: j))
+            finals.append(final)
+        }
+        textureSet = Textures(size: size, canvases: canvases, finals: finals)
+        return textureSet
+    }
+
+    /// The cropped tiles' slots on the canvas, and their count, the hand-over distance, and the
+    /// canvas size.
+    private struct Handover {
+        var slots: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
+        var opts: SIMD4<Float>
     }
 
     private func output(_ size: CGSize) -> CVPixelBuffer? {
@@ -349,6 +419,29 @@ public final class GlowRenderer {
         float4 w = encode(wash.sample(s, in.uv), washChroma.sample(s, in.uv).r) * 0.32;
         float4 p = encode(spill.sample(s, in.uv), spillChroma.sample(s, in.uv).r) * 0.64;
         return p + w * (1 - p.a);
+    }
+    // inside a cropped tile's slot its own glow alone; past the slot, its own glow handing over to
+    // the wall's, all of it at the slot's edge and none `reach` pixels out, where several cropped
+    // tiles' reach overlaps, their own glows mixed by the same weights. opts: count, reach, size
+    struct Handover { float4 slots[4]; float4 opts; };
+    fragment float4 handover(VOut in [[stage_in]], array<texture2d<float>, 5> glows [[texture(0)]],
+                             constant Handover& h [[buffer(0)]]) {
+        constexpr sampler s(filter::linear);
+        float2 p = float2(in.uv.x, 1 - in.uv.y) * h.opts.zw;
+        float4 mine = 0;
+        float sum = 0, most = 0;
+        for (int k = 0; k < int(h.opts.x); k++) {
+            float4 r = h.slots[k];
+            float2 out = max(max(r.xy - p, p - r.zw), 0.0);
+            float4 g = glows[k + 1].sample(s, in.uv);
+            if (out.x == 0 && out.y == 0) return g;
+            float w = 1 - smoothstep(0.0, h.opts.y, length(out));
+            mine += g * w;
+            sum += w;
+            most = max(most, w);
+        }
+        float4 wall = glows[0].sample(s, in.uv);
+        return sum > 0 ? mix(wall, mine / sum, most) : wall;
     }
     """
 }

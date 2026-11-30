@@ -12,6 +12,11 @@ public enum GlowGeometry {
     // the canvas resolution: the blurs leave no detail finer than this
     public static let pxPerPt = 0.1
 
+    /// How far, in points, past a cropped tile's slot its own glow hands over to the wall's: far
+    /// enough that the hand-over reads as one falloff, near enough that neighbours' light soon
+    /// joins in the strips.
+    public static let ownReach = 120.0
+
     /// Room around the view for the wash's blur, which would otherwise stop at the view's edge.
     public static var margin: Double { washBlur * 2 }
 
