@@ -19,9 +19,11 @@ struct TVWall: View {
     private static let idleHide = 3.0
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
-    /// The control with focus: 0 Layouts, 1-4 the tile labels, 5 Speaker, 6 Server.
+    /// The control with focus: 0 Layouts, 1-4 the tile labels, 5 Speaker, 6 Server, and `wake`
+    /// while the controls hide.
     @FocusState private var barItem: Int?
     @State private var lastBarItem = 1
+    private static let wake = -1
 
     var body: some View {
         GeometryReader { geo in
@@ -31,6 +33,7 @@ struct TVWall: View {
                 // wall itself it kept the labels from ever getting focus
                 Color.clear
                     .focusable(!controlsVisible)
+                    .focused($barItem, equals: Self.wake)
                     .onTapGesture { reveal() }
                 // the glow lies under all tiles, so no tile's light falls on another tile
                 TVGlowView(feed: feed)
@@ -84,8 +87,13 @@ struct TVWall: View {
         // Menu steps back: from a label to the bar, from the bar to hiding the controls; with
         // the controls hidden, nil leaves it to the system, which goes to the Home screen
         .onExitCommand(perform: controlsVisible ? stepBack : nil)
+        // hiding disables the focused control, and tvOS then leaves nothing focused, so no press
+        // reaches the wall to wake it; focus is moved by hand, once the change has taken effect
+        .onChange(of: controlsVisible) { _, on in
+            barItem = on ? lastBarItem : Self.wake
+        }
         .onChange(of: barItem) { _, item in
-            if let item { lastBarItem = item }
+            if let item, item != Self.wake { lastBarItem = item }
             // only a move within the shown bar is the viewer's; focus that the system settles on
             // while the bar hides isn't
             if controlsVisible { reveal() }
