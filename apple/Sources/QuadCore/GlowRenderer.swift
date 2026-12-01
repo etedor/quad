@@ -51,6 +51,10 @@ public final class GlowRenderer {
     private let washSigma: Float
     private let spillSigma: Float
     private var canvases: Canvases?
+    // one set for each cropped tile's own light
+    private var ownSets: [Canvases] = []
+    /// The most cropped tiles whose own glow is drawn.
+    public static let maxOwn = 4
     private var pool: (size: CGSize, pool: CVPixelBufferPool)?
     // CA may still show the previous surfaces; holding them stops the pool handing them out again
     private var recent: [CVPixelBuffer] = []
@@ -102,6 +106,14 @@ public final class GlowRenderer {
     /// Renders `items` onto a canvas of `size` pixels and hands the result to `done` on the main
     /// queue. Skips the frame while the previous one is still on the GPU.
     public func render(_ items: [Item], size: CGSize, done: @escaping (IOSurface) -> Void) {
+        render(items, size: size, own: []) { wall, _ in done(wall) }
+    }
+
+    /// As `render`, and for each of `own`, indices into `items` of cropped tiles, that tile's own
+    /// glow, by index, on a canvas like the wall's: the wall's light less its neighbours', for
+    /// its bars.
+    public func render(_ items: [Item], size: CGSize, own: [Int],
+                       done: @escaping (_ wall: IOSurface, _ own: [Int: IOSurface]) -> Void) {
         guard !busy, size.width >= 1, size.height >= 1, let c = canvases(size), let out = output(size),
               let cmd = queue.makeCommandBuffer() else { return }
         var held: [CVMetalTexture] = []
@@ -120,6 +132,59 @@ public final class GlowRenderer {
                   let y = plane(item.frame, 0, .r8Unorm), let cbcr = plane(item.frame, 1, .rg8Unorm) else { return nil }
             return (y, cbcr, item)
         }
+        guard glow(cmd, planes, c, size) else { return }
+        // each cropped tile's own share of that light, drawn and blurred the same way: the passes
+        // are linear, so the wall's canvas is the sum of the tiles', and a tile's own composed
+        // glow is the wall's less its neighbours'
+        let own = own.filter(items.indices.contains).compactMap { i -> (item: Int, plane: Int)? in
+            planes.firstIndex { $0.2.frame === items[i].frame }.map { (i, $0) }
+        }.prefix(Self.maxOwn)
+        let sets = ownCanvases(size, count: own.count)
+        var owned: [(item: Int, buffer: CVPixelBuffer)] = []
+        for (k, o) in own.enumerated() {
+            guard glow(cmd, [planes[o.plane]], sets[k], size), let b = output(size) else { return }
+            owned.append((o.item, b))
+        }
+        func composed(_ c: Canvases, into buf: CVPixelBuffer) -> Bool {
+            guard let outTex = plane(buf, 0, .bgra8Unorm) else { return false }
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = outTex
+            pass.colorAttachments[0].loadAction = .dontCare
+            pass.colorAttachments[0].storeAction = .store
+            guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return false }
+            enc.setRenderPipelineState(compose)
+            enc.setFragmentTexture(c.washOut, index: 0)
+            enc.setFragmentTexture(c.spillOut, index: 1)
+            enc.setFragmentTexture(c.washChromaOut, index: 2)
+            enc.setFragmentTexture(c.spillChromaOut, index: 3)
+            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            enc.endEncoding()
+            return true
+        }
+        guard composed(c, into: out) else { return }
+        for (k, o) in owned.enumerated() {
+            guard composed(sets[k], into: o.buffer) else { return }
+        }
+        busy = true
+        // CA may still show the last few frames' surfaces, the wall's and each tile's
+        recent.append(contentsOf: [out] + owned.map(\.buffer))
+        if recent.count > 3 * (1 + Self.maxOwn) { recent.removeFirst(recent.count - 3 * (1 + Self.maxOwn)) }
+        let frames = items.map(\.frame)
+        cmd.addCompletedHandler { [weak self] _ in
+            DispatchQueue.main.async {
+                _ = (held, frames)
+                self?.busy = false
+                func surface(_ b: CVPixelBuffer) -> IOSurface? { CVPixelBufferGetIOSurface(b)?.takeUnretainedValue() }
+                var mine: [Int: IOSurface] = [:]
+                for o in owned { mine[o.item] = surface(o.buffer) }
+                if let s = surface(out) { done(s, mine) }
+            }
+        }
+        cmd.commit()
+    }
+
+    /// Draws the pictures onto a set's wash and spill canvases and blurs them into its outputs.
+    private func glow(_ cmd: MTLCommandBuffer, _ planes: [(MTLTexture, MTLTexture, Item)], _ c: Canvases, _ size: CGSize) -> Bool {
         for (target, chroma, rect, sigma) in [(c.wash, c.washChroma, \Item.wash, washSigma),
                                              (c.spill, c.spillChroma, \Item.spill, spillSigma)] {
             let pass = MTLRenderPassDescriptor()
@@ -129,7 +194,7 @@ public final class GlowRenderer {
                 pass.colorAttachments[i].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
                 pass.colorAttachments[i].storeAction = .store
             }
-            guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
+            guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return false }
             enc.setRenderPipelineState(picture)
             for (y, cbcr, item) in planes {
                 let r = item[keyPath: rect], t = item.tile
@@ -161,35 +226,22 @@ public final class GlowRenderer {
         spillBlur.encode(commandBuffer: cmd, sourceTexture: c.spill, destinationTexture: c.spillOut)
         washBlur.encode(commandBuffer: cmd, sourceTexture: c.washChroma, destinationTexture: c.washChromaOut)
         spillBlur.encode(commandBuffer: cmd, sourceTexture: c.spillChroma, destinationTexture: c.spillChromaOut)
-        guard let outTex = plane(out, 0, .bgra8Unorm) else { return }
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = outTex
-        pass.colorAttachments[0].loadAction = .dontCare
-        pass.colorAttachments[0].storeAction = .store
-        guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
-        enc.setRenderPipelineState(compose)
-        enc.setFragmentTexture(c.washOut, index: 0)
-        enc.setFragmentTexture(c.spillOut, index: 1)
-        enc.setFragmentTexture(c.washChromaOut, index: 2)
-        enc.setFragmentTexture(c.spillChromaOut, index: 3)
-        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
-        enc.endEncoding()
-        busy = true
-        recent.append(out)
-        if recent.count > 3 { recent.removeFirst() }
-        let frames = items.map(\.frame)
-        cmd.addCompletedHandler { [weak self] _ in
-            DispatchQueue.main.async {
-                _ = (held, frames)
-                self?.busy = false
-                if let s = CVPixelBufferGetIOSurface(out)?.takeUnretainedValue() { done(s) }
-            }
-        }
-        cmd.commit()
+        return true
+    }
+
+    private func ownCanvases(_ size: CGSize, count: Int) -> [Canvases] {
+        if ownSets.first?.size != size { ownSets = [] }
+        while ownSets.count < count, let c = makeCanvases(size) { ownSets.append(c) }
+        return ownSets
     }
 
     private func canvases(_ size: CGSize) -> Canvases? {
         if let c = canvases, c.size == size { return c }
+        canvases = makeCanvases(size)
+        return canvases
+    }
+
+    private func makeCanvases(_ size: CGSize) -> Canvases? {
         // half floats: the blur's long dim tails band in 8 bits
         let d = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba16Float, width: Int(size.width), height: Int(size.height), mipmapped: false
@@ -205,9 +257,8 @@ public final class GlowRenderer {
               let e = device.makeTexture(descriptor: d), let f = device.makeTexture(descriptor: d),
               let g = device.makeTexture(descriptor: one), let h = device.makeTexture(descriptor: one),
               let i = device.makeTexture(descriptor: one), let j = device.makeTexture(descriptor: one) else { return nil }
-        canvases = Canvases(size: size, wash: a, spill: b, washOut: e, spillOut: f,
-                            washChroma: g, spillChroma: h, washChromaOut: i, spillChromaOut: j)
-        return canvases
+        return Canvases(size: size, wash: a, spill: b, washOut: e, spillOut: f,
+                        washChroma: g, spillChroma: h, washChromaOut: i, spillChromaOut: j)
     }
 
     private func output(_ size: CGSize) -> CVPixelBuffer? {
