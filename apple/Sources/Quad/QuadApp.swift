@@ -34,7 +34,12 @@ struct QuadApp: App {
         .commands { QuadCommands(model: model, client: client) }
 
         Settings {
-            ServerSettings(address: address, browser: browser)
+            TabView {
+                ServerSettings(address: address, browser: browser)
+                    .tabItem { Label("Server", systemImage: "server.rack") }
+                VideoSettings()
+                    .tabItem { Label("Video", systemImage: "rectangle.inset.filled") }
+            }
         }
     }
 }
