@@ -59,7 +59,7 @@ private let frames = [frame { _, _ in (60, 128, 128) }, frame { _, _ in (110, 12
         renderer.render(items, size: GlowGeometry.canvas(for: size), own: Array(own.keys)) { done.resume(returning: ($0, $1)) }
     }
     let feed = GlowFeed()
-    feed.cropBars = true
+    feed.update([], tiles: [], size: size, cropBars: true)
     let view = GlowNSView(feed: feed)
     view.frame = CGRect(origin: .zero, size: size)
     view.layout()
@@ -126,7 +126,7 @@ private func pixel(_ s: (bytes: [UInt8], width: Int), _ x: Int, _ y: Int) -> [In
 
 @MainActor @Test func theBarsDimEvenlyToTheirEdges() throws {
     // a 4:3 picture in a 220 × 124 slot over white: bars 27.5 pt wide, each one even shade
-    let view = CroppedVideo(player: AVPlayer(), active: fourByThree).frame(width: 220, height: 124).background(.white)
+    let view = CroppedVideo(active: fourByThree) { PlayerLayerView(player: AVPlayer()) }.frame(width: 220, height: 124).background(.white)
     let r = ImageRenderer(content: view)
     r.scale = 1
     r.colorMode = .nonLinear
@@ -136,7 +136,7 @@ private func pixel(_ s: (bytes: [UInt8], width: Int), _ x: Int, _ y: Int) -> [In
                         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     ctx.draw(image, in: CGRect(x: 0, y: 0, width: 220, height: 124))
     func grey(_ x: Int, _ y: Int) -> Int { Int(px[(y * 220 + x) * 4]) }
-    let shade = Int((255 * CroppedVideo.defaultBarGlow).rounded())
+    let shade = Int((255 * CroppedVideoDefaults.barGlow).rounded())
     for y in [0, 62, 123] {
         for x in Array(0...26) + Array(193...219) {
             #expect(abs(grey(x, y) - shade) <= 1, "the bar at x \(x), y \(y): \(grey(x, y)), want \(shade)")
