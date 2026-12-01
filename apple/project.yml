@@ -39,6 +39,7 @@ targets:
     sources:
       - tvOS
       - UIKitShared
+      - Sources/Quad/CroppedVideo.swift
       - Sources/Quad/SwapItems.swift
       - Sources/Quad/SpeakerSymbol.swift
       - Sources/Quad/ZoneLayout.swift
@@ -60,6 +61,7 @@ targets:
       - UIKitShared
       # the Mac's SwiftUI views that iOS shares
       - Sources/Quad/ControlBar.swift
+      - Sources/Quad/CroppedVideo.swift
       - Sources/Quad/Glass.swift
       - Sources/Quad/LayoutThumbnail.swift
       - Sources/Quad/SpeakerSymbol.swift

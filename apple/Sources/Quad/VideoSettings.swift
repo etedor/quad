@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Settings > Video: how much of the glow shows in the bars that Crop Black Bars cuts away.
 struct VideoSettings: View {
-    @AppStorage(barGlowKey) private var barGlow = CroppedVideo.defaultBarGlow
+    @AppStorage(barGlowKey) private var barGlow = CroppedVideoDefaults.barGlow
 
     var body: some View {
         Form {

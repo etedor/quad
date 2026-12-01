@@ -12,6 +12,7 @@ struct PhoneWall: View {
     let address: ServerAddress
     let browser: ServerBrowser
     @State private var feed = GlowFeed()
+    @AppStorage(cropBarsKey) private var cropBars = true
     @State private var settingsShown = false
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
@@ -40,8 +41,9 @@ struct PhoneWall: View {
                 ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
                     ForEach(model.placements.map(\.slot), id: \.self) { slot in
                         // taps pass through the video to the layer under the tiles
-                        VideoView(player: tiles[slot - 1].player)
-                            .allowsHitTesting(false)
+                        CroppedVideo(active: cropBars ? feed.areas.rects[slot] ?? ActiveAreas.whole : ActiveAreas.whole) {
+                            VideoView(player: tiles[slot - 1].player)
+                        }
                             .overlay(alignment: .topLeading) {
                                 TileMenu(model: model, tile: slot, state: client.state, send: client.send)
                                     .padding(labelInsets(slot, safe: safe))
@@ -83,18 +85,20 @@ struct PhoneWall: View {
         .onChange(of: model.audible) { sync() }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             tiles.forEach { $0.checkProgress() }
+            feed.readActiveAreas()
         }
+        .onChange(of: cropBars) { sync() }
         // iOS pauses the players in the background and resumes them minutes behind the live
         // edge; stopping them there and starting fresh items on return keeps every tile live
         .onChange(of: phase) { _, p in
             switch p {
             case .background:
                 tiles.forEach { $0.setShown(false) }
-                feed.view?.setPaused(true)
+                feed.pause?(true)
                 UIApplication.shared.isIdleTimerDisabled = false
             case .active:
                 sync()
-                feed.view?.setPaused(false)
+                feed.pause?(false)
             default: break
             }
         }
@@ -127,10 +131,7 @@ struct PhoneWall: View {
         }
         // playback alone doesn't keep the screen from locking
         UIApplication.shared.isIdleTimerDisabled = phase == .active && !shown.isEmpty
-        feed.size = model.size
-        let sides = Dictionary(uniqueKeysWithValues: GlowGeometry.edges(model.placements, in: model.size).map { ($0.slot, $0.sides) })
-        feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame, sides[$0.slot] ?? []) }
-        feed.view?.relayout()
+        feed.update(model.placements, tiles: tiles, size: model.size, cropBars: cropBars)
     }
 
     /// Shows the labels and the bar, and restarts the countdown to hiding them.

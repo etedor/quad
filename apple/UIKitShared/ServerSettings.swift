@@ -1,13 +1,16 @@
 import QuadCore
 import SwiftUI
 
-/// The server this device uses: one found by discovery, or a typed base URL.
+/// The server this device uses, one found by discovery or a typed base URL, and the video's
+/// Crop Black Bars and Glow in Bars.
 struct ServerSettings: View {
     let address: ServerAddress
     let browser: ServerBrowser
     @Environment(\.dismiss) private var dismiss
     @State private var typed = ""
     @State private var error: String?
+    @AppStorage(cropBarsKey) private var cropBars = true
+    @AppStorage(barGlowKey) private var barGlow = CroppedVideoDefaults.barGlow
 
     var body: some View {
         NavigationStack {
@@ -39,8 +42,18 @@ struct ServerSettings: View {
                 } footer: {
                     Text("Now: \(address.base.absoluteString)")
                 }
+                Section("Video") {
+                    Toggle("Crop Black Bars", isOn: $cropBars)
+                    // tvOS has no slider; tenths are as fine as the dim needs
+                    Picker("Glow in Bars", selection: $barGlow) {
+                        ForEach(0...10, id: \.self) { tenth in
+                            Text(Double(tenth) / 10, format: .percent).tag(Double(tenth) / 10)
+                        }
+                    }
+                    .disabled(!cropBars)
+                }
             }
-            .navigationTitle("Server")
+            .navigationTitle("Settings")
         }
         .onAppear {
             typed = address.base.absoluteString

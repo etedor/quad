@@ -14,6 +14,7 @@ struct TVWall: View {
     let browser: ServerBrowser
     @State private var settingsShown = false
     @State private var feed = GlowFeed()
+    @AppStorage(cropBarsKey) private var cropBars = true
     @Environment(\.scenePhase) private var phase
 
     private static let idleHide = 3.0
@@ -39,7 +40,9 @@ struct TVWall: View {
                 GlowView(feed: feed)
                 ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
                     ForEach(model.placements.map(\.slot), id: \.self) { n in
-                        VideoView(player: tiles[n - 1].player)
+                        CroppedVideo(active: cropBars ? feed.areas.rects[n] ?? ActiveAreas.whole : ActiveAreas.whole) {
+                            VideoView(player: tiles[n - 1].player)
+                        }
                             .overlay(alignment: .topLeading) {
                                 tileMenu(n)
                                     .focused($barItem, equals: n)
@@ -112,16 +115,18 @@ struct TVWall: View {
         // background the tiles aren't shown, and checkProgress does nothing for them
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             tiles.forEach { $0.checkProgress() }
+            feed.readActiveAreas()
         }
+        .onChange(of: cropBars) { sync() }
         .onChange(of: phase) { _, p in
             switch p {
             case .background:
                 tiles.forEach { $0.setShown(false) }
                 UIApplication.shared.isIdleTimerDisabled = false
-                feed.view?.setPaused(true)
+                feed.pause?(true)
             case .active:
                 sync()
-                feed.view?.setPaused(false)
+                feed.pause?(false)
             default: break
             }
         }
@@ -207,10 +212,7 @@ struct TVWall: View {
         }
         // playback alone doesn't keep the Apple TV from its screensaver
         UIApplication.shared.isIdleTimerDisabled = phase == .active && !shown.isEmpty
-        feed.size = model.size
-        let sides = Dictionary(uniqueKeysWithValues: GlowGeometry.edges(model.placements, in: model.size).map { ($0.slot, $0.sides) })
-        feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame, sides[$0.slot] ?? []) }
-        feed.view?.relayout()
+        feed.update(model.placements, tiles: tiles, size: model.size, cropBars: cropBars)
     }
 
     private func stepBack() {

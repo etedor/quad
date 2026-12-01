@@ -1,4 +1,3 @@
-import AVFoundation
 import QuadCore
 import SwiftUI
 
@@ -27,8 +26,9 @@ struct WallView: View {
                 GlowView(feed: feed)
                 ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
                     ForEach(model.placements.map(\.slot), id: \.self) { slot in
-                        CroppedVideo(player: tiles[slot - 1].player,
-                                     active: cropBars ? feed.areas.rects[slot] ?? ActiveAreas.whole : ActiveAreas.whole)
+                        CroppedVideo(active: cropBars ? feed.areas.rects[slot] ?? ActiveAreas.whole : ActiveAreas.whole) {
+                            PlayerLayerView(player: tiles[slot - 1].player)
+                        }
                             .overlay(alignment: .topLeading) {
                                 TileMenu(
                                     model: model, tile: slot, state: client.state, send: client.send
@@ -97,17 +97,7 @@ struct WallView: View {
         .onChange(of: cropBars) { sync() }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             tiles.forEach { $0.checkProgress() }
-            readActiveAreas()
-        }
-    }
-
-    /// Reads each shown tile's bars, for the glow and the crop. A tile the glow draws already has
-    /// its newest frame taken; the others give theirs here.
-    private func readActiveAreas() {
-        for p in model.placements {
-            let t = tiles[p.slot - 1]
-            if let f = t.newFrame() { t.lastFrame = f }
-            if let f = t.lastFrame { feed.areas.read(p.slot, frame: f) }
+            feed.readActiveAreas()
         }
     }
 
@@ -119,13 +109,7 @@ struct WallView: View {
             t.setShown(shown.contains(t.slot))
             t.setAudible(model.audible == t.slot)
         }
-        feed.size = model.size
-        let sides = Dictionary(uniqueKeysWithValues: GlowGeometry.edges(model.placements, in: model.size).map { ($0.slot, $0.sides) })
-        feed.lit = GlowGeometry.lit(model.placements, in: model.size).map { (tiles[$0.slot - 1], $0.frame, sides[$0.slot] ?? []) }
-        feed.shown = model.placements.map { (tiles[$0.slot - 1], $0.frame) }
-        feed.cropBars = cropBars
-        feed.areas.snaps = cropBars
-        feed.view?.relayout()
+        feed.update(model.placements, tiles: tiles, size: model.size, cropBars: cropBars)
     }
 
     /// A top-row label sits just under the title-bar strip, as far below it as the window buttons
@@ -173,45 +157,5 @@ struct WallView: View {
     private func setControls(_ on: Bool) {
         guard controlsVisible != on else { return }
         withAnimation(.easeOut(duration: on ? 0.15 : 0.4)) { controlsVisible = on }
-    }
-}
-
-/// A tile's video with its stream's own bars cut away: a box the size of the active picture,
-/// where the picture sits in the slot, holding the full-size video offset to line up. AVFoundation
-/// can't crop an HLS stream, so the view clips it. A new area eases in over the glow's transition.
-struct CroppedVideo: View {
-    let player: AVPlayer
-    let active: CGRect
-
-    /// How much of the glow shows in the cut-away bars, against the strips outside the tiles:
-    /// dimmer there, the bars still read as part of the tile's 16:9 frame. Settings > Video sets it.
-    @AppStorage(barGlowKey) private var barGlow = CroppedVideo.defaultBarGlow
-    static let defaultBarGlow = 0.4
-
-    var body: some View {
-        GeometryReader { g in
-            let w = g.size.width, h = g.size.height
-            let picture = CGRect(x: active.minX * w, y: active.minY * h, width: active.width * w, height: active.height * h)
-            ZStack(alignment: .topLeading) {
-                // the bars dimmed edge to edge: the slot less the picture, with no feather; as
-                // rectangles they ease with the crop
-                let bars = GlowGeometry.bars(slot: CGRect(origin: .zero, size: g.size), picture: picture)
-                ForEach(Array(bars.enumerated()), id: \.offset) { _, bar in
-                    Rectangle()
-                        .fill(.black.opacity(1 - barGlow))
-                        .frame(width: bar.width, height: bar.height)
-                        .offset(x: bar.minX, y: bar.minY)
-                }
-                PlayerLayerView(player: player)
-                    .frame(width: w, height: h)
-                    .offset(x: -picture.minX, y: -picture.minY)
-                    .frame(width: picture.width, height: picture.height, alignment: .topLeading)
-                    .clipped()
-                    .offset(x: picture.minX, y: picture.minY)
-            }
-        }
-        // the label above takes the clicks; the clipped player view still spans the whole slot
-        .allowsHitTesting(false)
-        .animation(.easeInOut(duration: ActiveAreas.transition), value: active)
     }
 }
