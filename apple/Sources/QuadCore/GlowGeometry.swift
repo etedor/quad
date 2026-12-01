@@ -55,6 +55,16 @@ public enum GlowGeometry {
         case top, bottom, left, right
     }
 
+    /// A cropped tile's bars: its slot less its picture, as up to four rectangles, in view points.
+    /// The left and right bars run the slot's height, the top and bottom ones the picture's width.
+    public static func bars(slot: CGRect, picture: CGRect) -> [CGRect] {
+        [CGRect(x: slot.minX, y: slot.minY, width: picture.minX - slot.minX, height: slot.height),
+         CGRect(x: picture.maxX, y: slot.minY, width: slot.maxX - picture.maxX, height: slot.height),
+         CGRect(x: picture.minX, y: slot.minY, width: picture.width, height: picture.minY - slot.minY),
+         CGRect(x: picture.minX, y: picture.maxY, width: picture.width, height: slot.maxY - picture.maxY)]
+            .filter { $0.width > 0 && $0.height > 0 }
+    }
+
     /// The part of a slot's frame that a stream's active picture covers, in the slot's points;
     /// `active` is in texture coordinates.
     public static func cropped(_ frame: CGRect, active: CGRect) -> CGRect {

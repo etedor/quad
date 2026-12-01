@@ -41,6 +41,9 @@ final class GlowNSView: NSView {
         spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)
     )
     private var link: CADisplayLink?
+    /// Each cropped tile's own glow, by slot, masked to its bars at the screen's resolution: the
+    /// canvas is 10 pt a pixel, so a switch on it would blur the slot's edge.
+    private var barLayers: [Int: (glow: CALayer, mask: CAShapeLayer)] = [:]
 
     init(feed: GlowFeed) {
         self.feed = feed
@@ -95,6 +98,10 @@ final class GlowNSView: NSView {
     @objc private func tick() {
         let lit = emitters()
         glowLayer.isHidden = lit.isEmpty
+        if lit.isEmpty, !barLayers.isEmpty {
+            barLayers.values.forEach { $0.glow.removeFromSuperlayer() }
+            barLayers = [:]
+        }
         guard !lit.isEmpty, let renderer else { return }
         var fresh = false
         for (t, _, _, _) in lit {
@@ -107,24 +114,56 @@ final class GlowNSView: NSView {
         let size = feed.size
         let now = Date()
         var items: [GlowRenderer.Item] = []
-        // a cropped tile's bars show its own light alone, so no neighbour's shows through them
-        var own: [(item: Int, slot: CGRect, picture: CGRect)] = []
+        // a cropped tile's bars show its own glow, the wall's less its neighbours'
+        var own: [Int: (slot: Int, bars: [CGRect])] = [:]
         for (t, f, sides, slot) in lit {
             guard let frame = t.lastFrame else { continue }
             let r = GlowGeometry.rects(for: f, in: size)
-            if let s = slot?.0, f != s {
-                own.append((items.count, GlowGeometry.onCanvas(s, in: size), GlowGeometry.onCanvas(f, in: size)))
-            }
+            if let s = slot?.0, f != s { own[items.count] = (t.slot, GlowGeometry.bars(slot: s, picture: f)) }
             items.append(GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill,
                                            tile: GlowGeometry.onCanvas(f, in: size), sides: sides,
                                            active: feed.areas.current(t.slot, at: now),
                                            slot: slot.map { (GlowGeometry.onCanvas($0.0, in: size), $0.1) }))
         }
-        renderer.render(items, size: GlowGeometry.canvas(for: size), own: own) { [weak self] surface in
+        renderer.render(items, size: GlowGeometry.canvas(for: size), own: Array(own.keys)) { [weak self] surface, mine in
+            guard let self else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            self?.glowLayer.contents = surface
+            glowLayer.contents = surface
+            var shown: Set<Int> = []
+            for (i, o) in own {
+                guard let s = mine[i] else { continue }
+                showBars(slot: o.slot, bars: o.bars, glow: s)
+                shown.insert(o.slot)
+            }
+            for slot in barLayers.keys where !shown.contains(slot) {
+                barLayers[slot]?.glow.removeFromSuperlayer()
+                barLayers[slot] = nil
+            }
             CATransaction.commit()
         }
+    }
+
+    /// Shows a tile's own glow over the wall's, framed as the wall's and masked to its bars.
+    private func showBars(slot: Int, bars: [CGRect], glow surface: IOSurface) {
+        let layers = barLayers[slot] ?? {
+            let glow = CALayer(), mask = CAShapeLayer()
+            glow.contentsGravity = .resize
+            glow.mask = mask
+            layer?.addSublayer(glow)
+            barLayers[slot] = (glow, mask)
+            return (glow, mask)
+        }()
+        let m = GlowGeometry.margin
+        layers.glow.frame = bounds.insetBy(dx: -m, dy: -m)
+        layers.glow.contents = surface
+        layers.mask.frame = layers.glow.bounds
+        // the bars are in top-left points; the layer's y runs up from its bottom, a margin below
+        // the view's
+        let path = CGMutablePath()
+        for b in bars {
+            path.addRect(CGRect(x: b.minX + m, y: bounds.height - b.maxY + m, width: b.width, height: b.height))
+        }
+        layers.mask.path = path
     }
 }

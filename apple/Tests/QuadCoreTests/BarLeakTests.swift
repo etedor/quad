@@ -35,54 +35,67 @@ let twoByTwo = (size: CGSize(width: 440, height: 450),
 let fourByThree = CGRect(x: 0.125, y: 0, width: 0.75, height: 1)
 
 /// The wall's glow for tiles in slots, each with its active area, as the app renders it with
-/// bars cropped: with `own`, cropped tiles' bars show their own light; `skip` leaves one slot's
-/// tile out. Returns the glow and the cropped tiles' bars, slot and picture, in view points.
-@MainActor func renderWall(_ size: CGSize, _ slots: [CGRect], _ active: [CGRect], _ frames: [CVPixelBuffer],
-                           own: Bool = true, skip: Int? = nil) async throws -> (glow: IOSurface, bars: [(slot: CGRect, picture: CGRect)]) {
+/// bars cropped, each cropped tile's own glow, and its bars in view points; `skip` leaves one
+/// slot's tile out.
+@MainActor func renderWall(_ size: CGSize, _ slots: [CGRect], _ active: [CGRect], _ frames: [CVPixelBuffer], skip: Int? = nil) async throws
+    -> (wall: IOSurface, own: [(glow: IOSurface, bars: [CGRect])], plain: IOSurface) {
     let placed = slots.indices.map { (slot: $0 + 1, frame: slots[$0], active: active[$0]) }
-    var items: [GlowRenderer.Item] = [], mine: [(item: Int, slot: CGRect, picture: CGRect)] = [], bars: [(slot: CGRect, picture: CGRect)] = []
+    var items: [GlowRenderer.Item] = [], bars: [Int: [CGRect]] = [:]
     for e in GlowGeometry.emitters(placed, in: size) where e.slot != skip {
         let r = GlowGeometry.rects(for: e.picture, in: size)
-        if e.picture != e.frame {
-            mine.append((items.count, GlowGeometry.onCanvas(e.frame, in: size), GlowGeometry.onCanvas(e.picture, in: size)))
-            bars.append((e.frame, e.picture))
-        }
+        if e.picture != e.frame { bars[items.count] = GlowGeometry.bars(slot: e.frame, picture: e.picture) }
         items.append(GlowRenderer.Item(frame: frames[e.slot - 1], wash: r.wash, spill: r.spill, tile: GlowGeometry.onCanvas(e.picture, in: size),
                                        sides: e.sides, active: active[e.slot - 1], slot: (GlowGeometry.onCanvas(e.frame, in: size), e.slotSides)))
     }
-    let r = try #require(GlowRenderer(washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
-                                      spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)))
-    let glow: IOSurface = await withCheckedContinuation { done in
-        r.render(items, size: GlowGeometry.canvas(for: size), own: own ? mine : []) { done.resume(returning: $0) }
+    func renderer() throws -> GlowRenderer {
+        try #require(GlowRenderer(washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
+                                  spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)))
     }
-    return (glow, bars)
+    let canvas = GlowGeometry.canvas(for: size)
+    let r = try renderer()
+    let (wall, mine): (IOSurface, [Int: IOSurface]) = await withCheckedContinuation { done in
+        r.render(items, size: canvas, own: Array(bars.keys)) { done.resume(returning: ($0, $1)) }
+    }
+    // the wall's glow as the app drew it before
+    let p = try renderer()
+    let plain: IOSurface = await withCheckedContinuation { done in p.render(items, size: canvas) { done.resume(returning: $0) } }
+    return (wall, bars.compactMap { i, b in mine[i].map { ($0, b) } }, plain)
 }
 
-/// The glow at a view point: premultiplied 0–255 RGBA.
-func glowAt(_ s: IOSurface, _ p: CGPoint) -> [Double] {
+/// A glow surface as an image, rows from the top.
+func image(_ s: IOSurface) -> CGImage {
     s.lock(options: .readOnly, seed: nil)
     defer { s.unlock(options: .readOnly, seed: nil) }
-    let k = GlowGeometry.pxPerPt, m = GlowGeometry.margin
-    let x = Int(((p.x + m) * k).rounded(.down)), y = Int(((p.y + m) * k).rounded(.down))
-    let px = (s.baseAddress + y * s.bytesPerRow).assumingMemoryBound(to: UInt8.self) + x * 4
-    return [Double(px[2]), Double(px[1]), Double(px[0]), Double(px[3])]
+    return CGContext(data: s.baseAddress, width: s.width, height: s.height, bitsPerComponent: 8, bytesPerRow: s.bytesPerRow,
+                     space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                     bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!.makeImage()!
 }
 
-/// Every canvas pixel as BGRA bytes, and whether its centre lies in one of `bars`.
-func canvasBytes(_ s: IOSurface, bars: [(slot: CGRect, picture: CGRect)]) -> [(bytes: [Int], inBar: Bool)] {
-    s.lock(options: .readOnly, seed: nil)
-    defer { s.unlock(options: .readOnly, seed: nil) }
-    let k = GlowGeometry.pxPerPt, m = GlowGeometry.margin
-    var out: [(bytes: [Int], inBar: Bool)] = []
-    for y in 0..<s.height {
-        let row = (s.baseAddress + y * s.bytesPerRow).assumingMemoryBound(to: UInt8.self)
-        for x in 0..<s.width {
-            let p = CGPoint(x: (Double(x) + 0.5) / k - m, y: (Double(y) + 0.5) / k - m)
-            let inBar = bars.contains { $0.slot.insetBy(dx: -1, dy: -1).contains(p) && !$0.picture.insetBy(dx: 1, dy: 1).contains(p) }
-            out.append(((0..<4).map { Int(row[x * 4 + $0]) }, inBar))
-        }
+/// The glow on screen at a point a pixel, as the view lays its layers out: the wall's glow over
+/// the view and its margin, and each own glow the same, clipped to its bars. Premultiplied RGBA
+/// rows from the top.
+func onScreen(_ size: CGSize, wall: IOSurface, own: [(glow: IOSurface, bars: [CGRect])]) -> (bytes: [UInt8], width: Int) {
+    let w = Int(size.width), h = Int(size.height), m = GlowGeometry.margin
+    var px = [UInt8](repeating: 0, count: w * h * 4)
+    let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.interpolationQuality = .low
+    let frame = CGRect(x: -m, y: -m, width: size.width + 2 * m, height: size.height + 2 * m)
+    ctx.draw(image(wall), in: frame)
+    for o in own {
+        ctx.saveGState()
+        // the bars are in top-left points; the context's y runs up
+        ctx.clip(to: o.bars.map { CGRect(x: $0.minX, y: size.height - $0.maxY, width: $0.width, height: $0.height) })
+        ctx.clear(CGRect(origin: .zero, size: size))
+        ctx.draw(image(o.glow), in: frame)
+        ctx.restoreGState()
     }
-    return out
+    return (px, w)
+}
+
+func pixel(_ s: (bytes: [UInt8], width: Int), _ x: Int, _ y: Int) -> [Int] {
+    let i = (y * s.width + x) * 4
+    return (0..<4).map { Int(s.bytes[i + $0]) }
 }
 
 private let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -93,40 +106,54 @@ private let ownersFrames = [frame { _, _ in (60, 128, 128) }, frame { _, _ in (1
 private let ownersActive = [whole, fourByThree, whole, whole]
 
 @MainActor @Test func aNeighboursBlueStaysOutOfACroppedTilesBar() async throws {
-    // jeukes's share of the glow in bobross's left bar: the glow with and without jeukes
-    func worst(own: Bool) async throws -> Double {
-        let wall = try await renderWall(twoByTwo.size, twoByTwo.slots, ownersActive, ownersFrames, own: own).glow
-        let without = try await renderWall(twoByTwo.size, twoByTwo.slots, ownersActive, ownersFrames, own: own, skip: 3).glow
+    let size = twoByTwo.size
+    let with = try await renderWall(size, twoByTwo.slots, ownersActive, ownersFrames)
+    let without = try await renderWall(size, twoByTwo.slots, ownersActive, ownersFrames, skip: 3)
+    let a = onScreen(size, wall: with.wall, own: with.own), b = onScreen(size, wall: without.wall, own: without.own)
+    let before = onScreen(size, wall: with.plain, own: []), beforeWithout = onScreen(size, wall: without.plain, own: [])
+    // jeukes's share of the glow in bobross's left bar, x 220–247, now and as before
+    func share(_ a: (bytes: [UInt8], width: Int), _ b: (bytes: [UInt8], width: Int)) -> Double {
         var worst = 0.0
-        for y in stride(from: 105.0, to: 225, by: 10) {
-            for x in [222.0, 232, 242] {
-                let a = glowAt(wall, CGPoint(x: x, y: y)), b = glowAt(without, CGPoint(x: x, y: y))
-                worst = max(worst, zip(a.prefix(3), b.prefix(3)).map { abs($0 - $1) }.max()! / max(a.prefix(3).max()!, 1))
+        for y in stride(from: 105, to: 225, by: 5) {
+            for x in stride(from: 222, to: 247, by: 4) {
+                let p = pixel(a, x, y), q = pixel(b, x, y)
+                worst = max(worst, Double(zip(p.prefix(3), q.prefix(3)).map { abs($0 - $1) }.max()!) / Double(max(p.prefix(3).max()!, 1)))
             }
         }
         return worst
     }
-    let before = try await worst(own: false), now = try await worst(own: true)
-    #expect(before > 0.05, "jeukes's light reaches the bar from the wall's canvas: \(before)")
-    #expect(now < 0.05, "jeukes's light in bobross's left bar: \(now), from \(before)")
+    let was = share(before, beforeWithout), now = share(a, b)
+    #expect(was > 0.05, "jeukes's light reaches the bar in the wall's glow: \(was)")
+    #expect(now < 0.05, "jeukes's light in bobross's left bar: \(now), from \(was)")
 }
 
-@MainActor @Test func outsideCroppedBarsTheGlowIsByteForByteTheSame() async throws {
-    let now = try await renderWall(twoByTwo.size, twoByTwo.slots, ownersActive, ownersFrames)
-    let then = try await renderWall(twoByTwo.size, twoByTwo.slots, ownersActive, ownersFrames, own: false)
-    var outside = 0
-    for (a, b) in zip(canvasBytes(now.glow, bars: now.bars), canvasBytes(then.glow, bars: now.bars)) where !a.inBar {
-        #expect(zip(a.bytes, b.bytes).allSatisfy { abs($0 - $1) <= 1 }, "outside the bars: \(a.bytes) vs \(b.bytes)")
-        outside += 1
-    }
-    #expect(outside > 1000)
+@MainActor @Test func theWallsGlowIsUnchanged() async throws {
+    let r = try await renderWall(twoByTwo.size, twoByTwo.slots, ownersActive, ownersFrames)
+    #expect(r.own.count == 1)
+    let a = image(r.wall).dataProvider!.data! as Data, b = image(r.plain).dataProvider!.data! as Data
+    #expect(a == b, "the wall's glow is byte for byte the one drawn before")
 }
 
-@MainActor @Test func aLoneCroppedTilesGlowIsTheSame() async throws {
+@MainActor @Test func aLoneCroppedTilesOwnGlowIsTheWalls() async throws {
     let size = CGSize(width: 1600, height: 360), slot = CGRect(x: 480, y: 0, width: 640, height: 360)
-    let now = try await renderWall(size, [slot], [fourByThree], [ownersFrames[1]])
-    let then = try await renderWall(size, [slot], [fourByThree], [ownersFrames[1]], own: false)
-    for (a, b) in zip(canvasBytes(now.glow, bars: now.bars), canvasBytes(then.glow, bars: now.bars)) {
-        #expect(zip(a.bytes, b.bytes).allSatisfy { abs($0 - $1) <= 1 }, "\(a.inBar ? "in" : "outside") the bars: \(a.bytes) vs \(b.bytes)")
+    let r = try await renderWall(size, [slot], [fourByThree], [ownersFrames[1]])
+    let own = try #require(r.own.first)
+    let a = image(own.glow).dataProvider!.data! as Data, b = image(r.wall).dataProvider!.data! as Data
+    #expect(zip(a, b).allSatisfy { abs(Int($0) - Int($1)) <= 1 }, "a lone tile's own glow is the wall's")
+}
+
+@MainActor @Test func theBarsMeetTheStripAtAHardEdge() async throws {
+    // down through bobross's left bar from the strip above it: the strip shows the wall's glow,
+    // the bar its own, and the change lies within a point of the slot's edge at y 101
+    let size = twoByTwo.size
+    let r = try await renderWall(size, twoByTwo.slots, ownersActive, ownersFrames)
+    let screen = onScreen(size, wall: r.wall, own: r.own)
+    let wall = onScreen(size, wall: r.wall, own: []), mine = onScreen(size, wall: r.own[0].glow, own: [])
+    for x in [224, 234, 244] {
+        for y in 92...110 where y != 100 && y != 101 {
+            let shown = pixel(screen, x, y), want = y < 101 ? pixel(wall, x, y) : pixel(mine, x, y)
+            #expect(zip(shown, want).allSatisfy { abs($0 - $1) <= 1 }, "at x \(x), y \(y): \(shown), want the \(y < 101 ? "strip's" : "bar's") \(want)")
+        }
+        #expect(pixel(wall, x, 104) != pixel(mine, x, 104), "the bar's own glow differs from the wall's at x \(x)")
     }
 }
