@@ -187,27 +187,20 @@ struct CroppedVideo: View {
     /// dimmer there, the bars still read as part of the tile's 16:9 frame. Settings > Video sets it.
     @AppStorage(barGlowKey) private var barGlow = CroppedVideo.defaultBarGlow
     static let defaultBarGlow = 0.4
-    /// How far, in points, the dimming fades in from the picture's edge, so it leaves no line.
-    static let barFeather = 12.0
 
     var body: some View {
         GeometryReader { g in
             let w = g.size.width, h = g.size.height
             let picture = CGRect(x: active.minX * w, y: active.minY * h, width: active.width * w, height: active.height * h)
             ZStack(alignment: .topLeading) {
-                if picture.width < w || picture.height < h {
+                // the bars dimmed edge to edge: the slot less the picture, with no feather; as
+                // rectangles they ease with the crop
+                let bars = GlowGeometry.bars(slot: CGRect(origin: .zero, size: g.size), picture: picture)
+                ForEach(Array(bars.enumerated()), id: \.offset) { _, bar in
                     Rectangle()
                         .fill(.black.opacity(1 - barGlow))
-                        .mask {
-                            Rectangle().overlay(alignment: .topLeading) {
-                                Rectangle()
-                                    .frame(width: picture.width, height: picture.height)
-                                    .offset(x: picture.minX, y: picture.minY)
-                                    .blur(radius: Self.barFeather / 2)
-                                    .blendMode(.destinationOut)
-                            }
-                            .compositingGroup()
-                        }
+                        .frame(width: bar.width, height: bar.height)
+                        .offset(x: bar.minX, y: bar.minY)
                 }
                 PlayerLayerView(player: player)
                     .frame(width: w, height: h)

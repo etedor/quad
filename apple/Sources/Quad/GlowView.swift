@@ -126,22 +126,22 @@ final class GlowNSView: NSView {
                                            slot: slot.map { (GlowGeometry.onCanvas($0.0, in: size), $0.1) }))
         }
         renderer.render(items, size: GlowGeometry.canvas(for: size), own: Array(own.keys)) { [weak self] surface, mine in
-            guard let self else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            glowLayer.contents = surface
-            var shown: Set<Int> = []
-            for (i, o) in own {
-                guard let s = mine[i] else { continue }
-                showBars(slot: o.slot, bars: o.bars, glow: s)
-                shown.insert(o.slot)
-            }
-            for slot in barLayers.keys where !shown.contains(slot) {
-                barLayers[slot]?.glow.removeFromSuperlayer()
-                barLayers[slot] = nil
-            }
-            CATransaction.commit()
+            self?.show(wall: surface, own: own.compactMap { i, o in mine[i].map { (o.slot, o.bars, $0) } })
         }
+    }
+
+    /// Shows the wall's glow, and each cropped tile's own glow over it in its bars.
+    func show(wall surface: IOSurface, own: [(slot: Int, bars: [CGRect], glow: IOSurface)]) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glowLayer.contents = surface
+        for o in own { showBars(slot: o.slot, bars: o.bars, glow: o.glow) }
+        let shown = Set(own.map(\.slot))
+        for slot in barLayers.keys where !shown.contains(slot) {
+            barLayers[slot]?.glow.removeFromSuperlayer()
+            barLayers[slot] = nil
+        }
+        CATransaction.commit()
     }
 
     /// Shows a tile's own glow over the wall's, framed as the wall's and masked to its bars.
@@ -149,6 +149,9 @@ final class GlowNSView: NSView {
         let layers = barLayers[slot] ?? {
             let glow = CALayer(), mask = CAShapeLayer()
             glow.contentsGravity = .resize
+            // the own glow is translucent: over black, as the window is, it replaces the wall's
+            // glow in the bars rather than adding to it, neighbours' light and all
+            glow.backgroundColor = CGColor(gray: 0, alpha: 1)
             glow.mask = mask
             layer?.addSublayer(glow)
             barLayers[slot] = (glow, mask)
