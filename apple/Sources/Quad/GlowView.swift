@@ -4,8 +4,6 @@ import SwiftUI
 /// The defaults key for View > Crop Black Bars: each stream's own bars cut out of its tile, so
 /// the glow fills them. On unless turned off.
 let cropBarsKey = "cropBars"
-/// The defaults key for how much of the glow shows through cropped bars (BarShade).
-let barGlowKey = "barGlow"
 
 /// What the glow draws from: the lit tiles and the view's size, kept current by WallView.
 final class GlowFeed {
@@ -106,21 +104,15 @@ final class GlowNSView: NSView {
         guard fresh else { return }
         let size = feed.size
         let now = Date()
-        var items: [GlowRenderer.Item] = []
-        // a cropped tile's bars show its own light alone, so no neighbour's shows through them
-        var own: [(item: Int, slot: CGRect, picture: CGRect)] = []
-        for (t, f, sides, slot) in lit {
-            guard let frame = t.lastFrame else { continue }
+        let items = lit.compactMap { t, f, sides, slot -> GlowRenderer.Item? in
+            guard let frame = t.lastFrame else { return nil }
             let r = GlowGeometry.rects(for: f, in: size)
-            if let s = slot?.0, f != s {
-                own.append((items.count, GlowGeometry.onCanvas(s, in: size), GlowGeometry.onCanvas(f, in: size)))
-            }
-            items.append(GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill,
-                                           tile: GlowGeometry.onCanvas(f, in: size), sides: sides,
-                                           active: feed.areas.current(t.slot, at: now),
-                                           slot: slot.map { (GlowGeometry.onCanvas($0.0, in: size), $0.1) }))
+            return GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill,
+                                     tile: GlowGeometry.onCanvas(f, in: size), sides: sides,
+                                     active: feed.areas.current(t.slot, at: now),
+                                     slot: slot.map { (GlowGeometry.onCanvas($0.0, in: size), $0.1) })
         }
-        renderer.render(items, size: GlowGeometry.canvas(for: size), own: own) { [weak self] surface in
+        renderer.render(items, size: GlowGeometry.canvas(for: size)) { [weak self] surface in
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             self?.glowLayer.contents = surface

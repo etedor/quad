@@ -10,7 +10,6 @@ struct PlaygroundApp: App {
     @State private var client = WallClient(base: ServerURL.fallback)
     @State private var tiles = WallModel.slots.map { TileModel(slot: $0, base: ServerURL.fallback) }
     @AppStorage(cropBarsKey) private var cropBars = true
-    @AppStorage(barGlowKey) private var barGlow = BarShade.defaultGlow
 
     var body: some Scene {
         Window("Quad Playground", id: "wall") {
@@ -24,21 +23,6 @@ struct PlaygroundApp: App {
             CommandMenu("Video") {
                 Toggle("Crop Black Bars", isOn: $cropBars)
             }
-        }
-        // how much glow shows through cropped bars, to settle the app's value by eye
-        Settings {
-            Form {
-                LabeledContent("Glow in Bars") {
-                    HStack {
-                        Slider(value: $barGlow, in: 0...1)
-                        Text(barGlow, format: .percent.precision(.fractionLength(0)))
-                            .monospacedDigit()
-                            .frame(width: 44, alignment: .trailing)
-                    }
-                }
-            }
-            .padding()
-            .frame(width: 380)
         }
     }
 }

@@ -183,12 +183,31 @@ struct CroppedVideo: View {
     let player: AVPlayer
     let active: CGRect
 
+    /// How much of the glow shows in the cut-away bars, against the strips outside the tiles:
+    /// dimmer there, the bars still read as part of the tile's 16:9 frame.
+    static let barGlow = 0.4
+    /// How far, in points, the dimming fades in from the picture's edge, so it leaves no line.
+    static let barFeather = 12.0
+
     var body: some View {
         GeometryReader { g in
             let w = g.size.width, h = g.size.height
             let picture = CGRect(x: active.minX * w, y: active.minY * h, width: active.width * w, height: active.height * h)
             ZStack(alignment: .topLeading) {
-                BarShade(size: g.size, picture: picture)
+                if picture.width < w || picture.height < h {
+                    Rectangle()
+                        .fill(.black.opacity(1 - Self.barGlow))
+                        .mask {
+                            Rectangle().overlay(alignment: .topLeading) {
+                                Rectangle()
+                                    .frame(width: picture.width, height: picture.height)
+                                    .offset(x: picture.minX, y: picture.minY)
+                                    .blur(radius: Self.barFeather / 2)
+                                    .blendMode(.destinationOut)
+                            }
+                            .compositingGroup()
+                        }
+                }
                 PlayerLayerView(player: player)
                     .frame(width: w, height: h)
                     .offset(x: -picture.minX, y: -picture.minY)
@@ -200,36 +219,5 @@ struct CroppedVideo: View {
         // the label above takes the clicks; the clipped player view still spans the whole slot
         .allowsHitTesting(false)
         .animation(.easeInOut(duration: ActiveAreas.transition), value: active)
-    }
-}
-
-/// The cut-away bars of a tile, darkened: the wall's glow shows through them as it does in the
-/// strips, dimmer, so the bars still read as the tile's 16:9 frame. The bars are the slot less
-/// the picture, edge to edge; rectangles, so they ease with the crop.
-struct BarShade: View {
-    let size: CGSize
-    let picture: CGRect
-    /// How much of the glow shows through the bars; the playground's slider sets it, the app keeps
-    /// `defaultGlow`.
-    @AppStorage(barGlowKey) private var barGlow = BarShade.defaultGlow
-
-    static let defaultGlow = 0.65
-
-    var body: some View {
-        let bars = [
-            CGRect(x: 0, y: 0, width: picture.minX, height: size.height),
-            CGRect(x: picture.maxX, y: 0, width: size.width - picture.maxX, height: size.height),
-            CGRect(x: picture.minX, y: 0, width: picture.width, height: picture.minY),
-            CGRect(x: picture.minX, y: picture.maxY, width: picture.width, height: size.height - picture.maxY),
-        ]
-        ZStack(alignment: .topLeading) {
-            ForEach(bars.indices, id: \.self) { i in
-                Rectangle()
-                    .fill(.black.opacity(1 - barGlow))
-                    .frame(width: max(0, bars[i].width), height: max(0, bars[i].height))
-                    .offset(x: bars[i].minX, y: bars[i].minY)
-            }
-        }
-        .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 }
