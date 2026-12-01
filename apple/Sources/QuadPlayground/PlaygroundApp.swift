@@ -24,6 +24,10 @@ struct PlaygroundApp: App {
                 Toggle("Crop Black Bars", isOn: $cropBars)
             }
         }
+        // the app's Settings > Video
+        Settings {
+            VideoSettings()
+        }
     }
 }
 
