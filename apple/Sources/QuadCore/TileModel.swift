@@ -20,6 +20,8 @@ public final class TileModel {
     // the playback time last seen advancing, and when; for the still-video check
     private var progress: (time: Double, at: Date) = (0, Date())
     private var reportedStill = false
+    private var lastStillLog = Date.distantPast
+    private let diag: TileDiagnostics
     private var audible = false
     // the relay keeps every playlist live, so a fresh item resumes at its live edge; a tile
     // starts stopped, and the wall's first layout shows the placed ones
@@ -34,6 +36,7 @@ public final class TileModel {
     public init(slot: Int, base: URL) {
         self.slot = slot
         self.base = base
+        diag = TileDiagnostics(slot: slot)
         player.isMuted = true
         // off by default on macOS; AVFoundation holds the display awake only while it plays, so
         // a stopped or paused tile releases it
@@ -43,14 +46,16 @@ public final class TileModel {
             let reason = player.reasonForWaitingToPlay?.rawValue ?? "-"
             Self.log.notice("slot \(slot) player \(state, privacy: .public) reason \(reason, privacy: .public)")
         }
+        diag.watch(player)
     }
 
     /// The newest frame, if one arrived since the last call.
     public func newFrame() -> CVPixelBuffer? {
         guard let out = glowOut else { return nil }
         let t = out.itemTime(forHostTime: CACurrentMediaTime())
-        guard out.hasNewPixelBuffer(forItemTime: t) else { return nil }
-        return out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil)
+        guard out.hasNewPixelBuffer(forItemTime: t), let frame = out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) else { return nil }
+        diag.frameArrived()
+        return frame
     }
 
     /// Plays this tile's sound or not. A tile that isn't heard has its audio track switched off,
@@ -79,6 +84,7 @@ public final class TileModel {
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = []
             player.replaceCurrentItem(with: nil)
+            diag.watch(nil)
         }
     }
 
@@ -159,25 +165,29 @@ public final class TileModel {
             } catch {}
         }
         player.replaceCurrentItem(with: item)
+        diag.watch(item)
         player.play()
         progress = (0, Date())
         reportedStill = false
     }
 
-    /// Logs once when a playing tile's time has stood still for `limit` seconds, and again when
-    /// it moves; it changes nothing, so the log shows whether AVFoundation ever freezes silently.
+    /// Logs when a playing tile's time has stood still for `limit` seconds, again each minute it
+    /// stays still, so a freeze older than the log's retention still shows, and when it moves;
+    /// it changes nothing. Also drives the tile's diagnostics.
     public func checkProgress(limit: TimeInterval = 10) {
         guard shown, let item = player.currentItem else { return }
+        diag.tick()
         let t = item.currentTime().seconds
         if t.isFinite, t != progress.time {
             if reportedStill { Self.log.notice("slot \(self.slot) video moving again at \(t, format: .fixed(precision: 1)) s") }
             progress = (t, Date())
             reportedStill = false
-        } else if !reportedStill, Date().timeIntervalSince(progress.at) >= limit {
+        } else if Date().timeIntervalSince(progress.at) >= limit, Date().timeIntervalSince(lastStillLog) >= 60 || !reportedStill {
             reportedStill = true
+            lastStillLog = Date()
             let state = ["paused", "waiting", "playing"][player.timeControlStatus.rawValue]
             Self.log.error(
-                "slot \(self.slot) video still for \(limit, format: .fixed(precision: 0)) s: player \(state, privacy: .public), reason \(self.player.reasonForWaitingToPlay?.rawValue ?? "-", privacy: .public), item \(["unknown", "ready", "failed"][item.status.rawValue], privacy: .public), buffer empty \(item.isPlaybackBufferEmpty), likely to keep up \(item.isPlaybackLikelyToKeepUp)"
+                "slot \(self.slot) video still for \(Date().timeIntervalSince(self.progress.at), format: .fixed(precision: 0)) s: player \(state, privacy: .public), reason \(self.player.reasonForWaitingToPlay?.rawValue ?? "-", privacy: .public), item \(["unknown", "ready", "failed"][item.status.rawValue], privacy: .public), buffer empty \(item.isPlaybackBufferEmpty), likely to keep up \(item.isPlaybackLikelyToKeepUp)"
             )
         }
     }
