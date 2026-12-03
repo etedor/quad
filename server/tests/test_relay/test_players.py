@@ -81,6 +81,8 @@ class TestSilence:
             _ask(players, "mac", 8.0)
         [silent] = _events(logs, "relay ll player silent")
         assert silent["last_path"] == "/streams/ll/1" and silent["last_status"] == 200
+        # a lone player on its slot still leaves its history
+        assert silent["requests"] == ["5.1s ago /streams/ll/1 200 100ms"]
         [resumed] = _events(logs, "relay ll player resumed")
         assert resumed["silent"] == pytest.approx(7.9)
 

@@ -119,6 +119,7 @@ class Players:
                     quiet=round(quiet, 1),
                     last_path=last.path if last else None,
                     last_status=last.status if last else None,
+                    requests=_history(player, now),
                 )
             if quiet > GONE and not player.summarised and self._others_active(key, now):
                 player.summarised = True
@@ -127,14 +128,17 @@ class Players:
                     slot=self.slot,
                     player=key,
                     quiet=round(quiet, 1),
-                    requests=[
-                        f"{now - r.at:.1f}s ago {r.path} {r.status} {r.took * 1000:.0f}ms"
-                        for r in player.history
-                    ],
+                    requests=_history(player, now),
                 )
 
     def _others_active(self, key: str, now: float) -> bool:
         return any(p.inflight or now - p.last < SILENT for k, p in self.players.items() if k != key)
+
+
+def _history(player: Player, now: float) -> list[str]:
+    return [
+        f"{now - r.at:.1f}s ago {r.path} {r.status} {r.took * 1000:.0f}ms" for r in player.history
+    ]
 
 
 def position(seq: int, part: int | None, edge: tuple[int, int, bool] | None) -> str | None:
