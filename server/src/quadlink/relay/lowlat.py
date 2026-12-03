@@ -29,7 +29,7 @@ import math
 import re
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Collection
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -38,6 +38,7 @@ import aiohttp
 import structlog
 from aiohttp import web
 
+from quadlink.relay import players as watch
 from quadlink.relay.convert import Remuxer, command
 from quadlink.relay.parts import Part, PartCutter
 from quadlink.relay.playlist import (
@@ -522,6 +523,8 @@ class _Slot:
         # the cushion this slot keeps, its measured lateness, and when it last moved
         self.cushion_target = CUSHION
         self.lateness = Lateness()
+        # who asks this slot for what, for diagnostics only
+        self.players = watch.Players(slot)
         self._target_moved = -math.inf
         # media each run has cut, by run, for the lateness offsets
         self._run_media: dict[int, float] = {}
@@ -1287,6 +1290,7 @@ class _Slot:
         while True:
             await asyncio.sleep(GUARD_TICK)
             self._fill(loop.time())
+            self.players.sweep(loop.time())
 
     def _fill(self, now: float) -> None:
         """Send filler once the cushion is empty and the next part FILL_AFTER past due."""
@@ -1424,6 +1428,14 @@ class _Slot:
     def last_seq(self) -> int | None:
         return self.segs[-1].seq if self.segs else None
 
+    def edge(self, now: float) -> tuple[int, int, bool] | None:
+        """The newest segment with parts out, how many are out, and whether that is all of it."""
+        for seg in reversed(self.segs):
+            released = seg.released(now)
+            if released:
+                return seg.seq, released, seg.complete and released == len(seg.parts)
+        return None
+
     def find(self, seq: int) -> _Seg | None:
         return next((s for s in self.segs if s.seq == seq), None)
 
@@ -1477,9 +1489,79 @@ class LowLatency:
         asyncio.get_running_loop().create_task(state.stop())
 
     def register_routes(self, router: web.UrlDispatcher) -> None:
-        router.add_get("/streams/ll/{n:[1-4]}", self.handle_playlist)
-        router.add_get("/streams/ll/{n:[1-4]}/part/{seq:\\d+}.{k:\\d+}.ts", self.handle_part)
-        router.add_get("/streams/ll/{n:[1-4]}/seg/{seq:\\d+}.ts", self.handle_segment)
+        router.add_get("/streams/ll/{n:[1-4]}", self._watched(self.handle_playlist))
+        router.add_get(
+            "/streams/ll/{n:[1-4]}/part/{seq:\\d+}.{k:\\d+}.ts", self._watched(self.handle_part)
+        )
+        router.add_get(
+            "/streams/ll/{n:[1-4]}/seg/{seq:\\d+}.ts", self._watched(self.handle_segment)
+        )
+
+    def _watched(
+        self, handler: Callable[[web.Request], Awaitable[web.Response]]
+    ) -> Callable[[web.Request], Awaitable[web.Response]]:
+        """The handler, with each request noted on its slot's player log."""
+
+        async def watched(request: web.Request) -> web.Response:
+            state = self.slot(int(request.match_info["n"]))
+            loop = asyncio.get_running_loop()
+            start = loop.time()
+            player = state.players.begin(_player_key(request), start)
+            edge = state.edge(start)
+            status = 0
+            try:
+                response = await handler(request)
+                status = response.status
+                return response
+            finally:
+                now = loop.time()
+                state.players.end(player, watch.Request(now, request.path_qs, status, now - start))
+                self._judge(request, state, player, edge, status, now - start, now)
+
+        return watched
+
+    def _judge(
+        self,
+        request: web.Request,
+        state: _Slot,
+        player: watch.Player,
+        edge: tuple[int, int, bool] | None,
+        status: int,
+        took: float,
+        now: float,
+    ) -> None:
+        """Log a request the player should not have needed to make, or had to wait on."""
+        q, info = request.query, request.match_info
+        players = state.players
+        if "seq" not in info:
+            if "_HLS_msn" in q and (took > watch.SLOW_BLOCK or status != 200):
+                players.note(
+                    player,
+                    now,
+                    "relay ll player slow block",
+                    msn=q.get("_HLS_msn"),
+                    part=q.get("_HLS_part"),
+                    status=status,
+                    waited=round(took, 2),
+                    edge_then=edge,
+                    edge=state.edge(now),
+                )
+            return
+        seq = int(info["seq"])
+        part = int(info["k"]) if "k" in info else None
+        where = watch.position(seq, part, edge) or ("missing" if status == 404 else None)
+        if where is not None:
+            players.note(
+                player,
+                now,
+                "relay ll player off edge",
+                where=where,
+                seq=seq,
+                part=part,
+                status=status,
+                took=round(took, 2),
+                edge=edge,
+            )
 
     async def _wait(self, state: _Slot, msn: int, part: int | None) -> bool:
         """Whether the part (or whole segment) came out within 3 target durations."""
@@ -1573,3 +1655,10 @@ class LowLatency:
         if self._session is not None:
             await self._session.close()
             self._session = None
+
+
+def _player_key(request: web.Request) -> str:
+    """Client address (the first proxy hop's client, behind one) and user agent."""
+    forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    agent = request.headers.get("User-Agent", "")[:60]
+    return f"{forwarded or request.remote} {agent}"

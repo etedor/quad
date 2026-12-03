@@ -14,6 +14,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from quadlink.relay import lowlat
+from quadlink.relay import players as players_watch
 from quadlink.relay.lowlat import (
     CATCH_UP,
     CUSHION,
@@ -1568,3 +1569,70 @@ class TestAdBreak:
         breaks = [e for e in logs if e["event"] == "relay ll ad break"]
         assert [(e["channel"], e["seconds"]) for e in breaks] == [("a", 2.0)]
         await state.stop()
+
+
+class TestPlayerLog:
+    """The routes note each player's requests; the notes change nothing served."""
+
+    async def _started(self, setup) -> tuple[TestClient, lowlat._Slot]:
+        relay, add, client, ll = setup
+        relay.source = add("chan")
+        await _playlist(client)
+        return client, ll.slot(1)
+
+    async def test_a_slow_blocking_reload_names_the_player_and_the_edge(self, setup, monkeypatch):
+        monkeypatch.setattr(players_watch, "SLOW_BLOCK", 0.05)
+        client, state = await self._started(setup)
+        msn = state.last_seq() + 1
+        with structlog.testing.capture_logs() as logs:
+            resp = await client.get(
+                f"/streams/ll/1?_HLS_msn={msn}&_HLS_part=0",
+                headers={"User-Agent": "AppleCoreMedia/1.0", "X-Forwarded-For": "10.0.0.7"},
+            )
+        assert resp.status == 200
+        [line] = [e for e in logs if e["event"] == "relay ll player slow block"]
+        assert line["player"] == "10.0.0.7 AppleCoreMedia/1.0"
+        assert (line["msn"], line["part"], line["status"]) == (str(msn), "0", 200)
+        assert line["edge"][0] >= msn
+
+    async def test_a_part_far_behind_the_edge_is_noted_with_its_404(self, setup):
+        client, state = await self._started(setup)
+        old = state.segs[0].seq - 5
+        with structlog.testing.capture_logs() as logs:
+            resp = await client.get(f"/streams/ll/1/part/{old}.0.ts")
+        assert resp.status == 404
+        [line] = [e for e in logs if e["event"] == "relay ll player off edge"]
+        assert (line["where"], line["seq"], line["part"], line["status"]) == (
+            "behind",
+            old,
+            0,
+            404,
+        )
+
+    async def test_a_part_at_the_edge_is_not_noted(self, setup):
+        client, state = await self._started(setup)
+        seq, released, _ = state.edge(asyncio.get_running_loop().time())
+        with structlog.testing.capture_logs() as logs:
+            resp = await client.get(f"/streams/ll/1/part/{seq}.{released - 1}.ts")
+        assert resp.status == 200
+        assert not [e for e in logs if e["event"].startswith("relay ll player")]
+
+    async def test_a_player_gone_quiet_beside_another_is_summarised(self, setup, monkeypatch):
+        monkeypatch.setattr(players_watch, "SILENT", 0.3)
+        monkeypatch.setattr(players_watch, "GONE", 0.6)
+        client, state = await self._started(setup)
+        with structlog.testing.capture_logs() as logs:
+            await client.get("/streams/ll/1", headers={"User-Agent": "quiet"})
+            loop = asyncio.get_running_loop()
+            end = loop.time() + 1.5
+            while loop.time() < end:
+                await client.get("/streams/ll/1", headers={"User-Agent": "busy"})
+                await asyncio.sleep(0.1)
+        # the player that started the slot went quiet too
+        [summary] = [
+            e
+            for e in logs
+            if e["event"] == "relay ll player gone quiet while others play"
+            and e["player"].endswith(" quiet")
+        ]
+        assert summary["requests"][-1].split(" ")[2] == "/streams/ll/1"
