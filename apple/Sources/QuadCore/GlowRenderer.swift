@@ -50,15 +50,21 @@ public final class GlowRenderer {
     private let spillBlur: MPSImageGaussianBlur
     private let washSigma: Float
     private let spillSigma: Float
-    private var canvases: Canvases?
-    // one set for each cropped tile's own light
-    private var ownSets: [Canvases] = []
+    /// Frames on the GPU at once: one more confirmation in flight while the next frame is drawn,
+    /// so a frame waiting behind the system's compositor, or for the main thread, costs no tick.
+    static let framesInFlight = 3
+    private let inFlight = DispatchSemaphore(value: framesInFlight)
+    // each in-flight frame draws on canvases of its own, the wall's and each cropped tile's own;
+    // frames finish in order on the one queue, so a set is free again by its turn
+    private var canvases: [Canvases] = []
+    private var ownSets: [[Canvases]] = []
+    private var frame = 0
+    private var shown = 0
     /// The most cropped tiles whose own glow is drawn.
     public static let maxOwn = 4
     private var pool: (size: CGSize, pool: CVPixelBufferPool)?
     // CA may still show the previous surfaces; holding them stops the pool handing them out again
     private var recent: [CVPixelBuffer] = []
-    private var busy = false
 
     private struct Canvases {
         let size: CGSize
@@ -104,7 +110,7 @@ public final class GlowRenderer {
     }
 
     /// Renders `items` onto a canvas of `size` pixels and hands the result to `done` on the main
-    /// queue. Skips the frame while the previous one is still on the GPU.
+    /// queue, the newest frame only. Skips the frame while `framesInFlight` are on the GPU.
     public func render(_ items: [Item], size: CGSize, done: @escaping (IOSurface) -> Void) {
         render(items, size: size, own: []) { wall, _ in done(wall) }
     }
@@ -114,8 +120,12 @@ public final class GlowRenderer {
     /// its bars.
     public func render(_ items: [Item], size: CGSize, own: [Int],
                        done: @escaping (_ wall: IOSurface, _ own: [Int: IOSurface]) -> Void) {
-        guard !busy, size.width >= 1, size.height >= 1, let c = canvases(size), let out = output(size),
-              let cmd = queue.makeCommandBuffer() else { return }
+        guard size.width >= 1, size.height >= 1, inFlight.wait(timeout: .now()) == .success else { return }
+        // every early return below gives the slot back
+        var submitted = false
+        defer { if !submitted { inFlight.signal() } }
+        let index = frame % Self.framesInFlight
+        guard let c = canvases(size, index), let out = output(size), let cmd = queue.makeCommandBuffer() else { return }
         var held: [CVMetalTexture] = []
         func plane(_ buf: CVPixelBuffer, _ i: Int, _ format: MTLPixelFormat) -> MTLTexture? {
             var t: CVMetalTexture?
@@ -139,7 +149,7 @@ public final class GlowRenderer {
         let own = own.filter(items.indices.contains).compactMap { i -> (item: Int, plane: Int)? in
             planes.firstIndex { $0.2.frame === items[i].frame }.map { (i, $0) }
         }.prefix(Self.maxOwn)
-        let sets = ownCanvases(size, count: own.count)
+        let sets = ownCanvases(size, index, count: own.count)
         var owned: [(item: Int, buffer: CVPixelBuffer)] = []
         for (k, o) in own.enumerated() {
             guard glow(cmd, [planes[o.plane]], sets[k], size), let b = output(size) else { return }
@@ -165,21 +175,29 @@ public final class GlowRenderer {
         for (k, o) in owned.enumerated() {
             guard composed(sets[k], into: o.buffer) else { return }
         }
-        busy = true
-        // CA may still show the last few frames' surfaces, the wall's and each tile's
+        frame += 1
+        let number = frame
+        // CA may still show the last few frames' surfaces, the wall's and each tile's, besides
+        // those in flight; holding them stops the pool handing them out again
+        let keep = (Self.framesInFlight + 3) * (1 + Self.maxOwn)
         recent.append(contentsOf: [out] + owned.map(\.buffer))
-        if recent.count > 3 * (1 + Self.maxOwn) { recent.removeFirst(recent.count - 3 * (1 + Self.maxOwn)) }
+        if recent.count > keep { recent.removeFirst(recent.count - keep) }
         let frames = items.map(\.frame)
+        let gate = inFlight
         cmd.addCompletedHandler { [weak self] _ in
+            gate.signal()
             DispatchQueue.main.async {
                 _ = (held, frames)
-                self?.busy = false
+                // a frame finishing after a newer one has been shown is dropped
+                guard let self, number > self.shown else { return }
+                self.shown = number
                 func surface(_ b: CVPixelBuffer) -> IOSurface? { CVPixelBufferGetIOSurface(b)?.takeUnretainedValue() }
                 var mine: [Int: IOSurface] = [:]
                 for o in owned { mine[o.item] = surface(o.buffer) }
                 if let s = surface(out) { done(s, mine) }
             }
         }
+        submitted = true
         cmd.commit()
     }
 
@@ -229,16 +247,22 @@ public final class GlowRenderer {
         return true
     }
 
-    private func ownCanvases(_ size: CGSize, count: Int) -> [Canvases] {
-        if ownSets.first?.size != size { ownSets = [] }
-        while ownSets.count < count, let c = makeCanvases(size) { ownSets.append(c) }
-        return ownSets
+    /// In-flight frame `index`'s canvases for cropped tiles' own glows, `count` of them.
+    private func ownCanvases(_ size: CGSize, _ index: Int, count: Int) -> [Canvases] {
+        if ownSets.count != Self.framesInFlight || ownSets.contains(where: { $0.first.map { $0.size != size } ?? false }) {
+            ownSets = Array(repeating: [], count: Self.framesInFlight)
+        }
+        while ownSets[index].count < count, let c = makeCanvases(size) { ownSets[index].append(c) }
+        return ownSets[index]
     }
 
-    private func canvases(_ size: CGSize) -> Canvases? {
-        if let c = canvases, c.size == size { return c }
-        canvases = makeCanvases(size)
-        return canvases
+    /// In-flight frame `index`'s canvases for the wall's glow.
+    private func canvases(_ size: CGSize, _ index: Int) -> Canvases? {
+        if canvases.count != Self.framesInFlight || canvases.first?.size != size {
+            canvases = (0..<Self.framesInFlight).compactMap { _ in makeCanvases(size) }
+            guard canvases.count == Self.framesInFlight else { canvases = []; return nil }
+        }
+        return canvases[index]
     }
 
     private func makeCanvases(_ size: CGSize) -> Canvases? {
