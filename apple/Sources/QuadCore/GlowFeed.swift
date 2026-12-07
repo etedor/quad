@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
 import IOSurface
@@ -82,10 +83,22 @@ public final class GlowLayers {
     /// changes it, at the display's rate whatever the streams' rate.
     static let settling: TimeInterval = 1
 
+    /// How far ahead of the players' clock their video reaches the screen. On tvOS and iOS it
+    /// shows early by the audio output's latency, so lips stay in sync with the sound: 80 ms over
+    /// HDMI on the Apple TVs, where by the clock alone the glow trailed the picture by that much.
+    private var videoAhead: CFTimeInterval = 0
+    private var routeWatch: NSObjectProtocol?
+
     public init(feed: GlowFeed, host: CALayer, flipped: Bool) {
         self.feed = feed
         self.host = host
         self.flipped = flipped
+        #if os(iOS) || os(tvOS)
+        videoAhead = AVAudioSession.sharedInstance().outputLatency
+        routeWatch = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.videoAhead = AVAudioSession.sharedInstance().outputLatency
+        }
+        #endif
         glowLayer.contentsGravity = .resize
         host.addSublayer(glowLayer)
     }
@@ -117,7 +130,7 @@ public final class GlowLayers {
         var fresh = false
         let due = target + Self.ahead * period
         for (t, _, _, _) in lit {
-            if let f = t.newFrame(at: due) {
+            if let f = t.newFrame(at: due + videoAhead) {
                 t.lastFrame = f
                 fresh = true
             }
