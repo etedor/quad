@@ -258,9 +258,9 @@ func realBobRossFramesCropToFourByThree(_ name: String) throws {
     CVPixelBufferUnlockBaseAddress(frame, [])
     let background = ActiveAreas(), main = ActiveAreas()
     for i in 0..<3 {
-        background.readInBackground([(slot: 1, frame: { frame })])
+        background.readInBackground([(slot: 1, frame: frame)])
         // a read still running skips the next
-        background.readInBackground([(slot: 1, frame: { frame })])
+        background.readInBackground([(slot: 1, frame: frame)])
         while background.reading { try await Task.sleep(for: .milliseconds(10)) }
         main.read(1, frame: frame, now: Date(timeIntervalSince1970: Double(i)))
     }
