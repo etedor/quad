@@ -68,10 +68,14 @@ public final class GlowLayers {
         washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
         spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)
     )
-    /// How many display frames after the display link's target a glow frame reaches the screen,
-    /// smoothed. Frames are taken for that moment, as the video layers show them then; taken for
-    /// the tick, the glow trailed the video by its GPU time and frames in flight.
-    private var late = 0.0
+    /// How many display frames ahead the glow is made. Like the video, it's made early from the
+    /// frames due then, which the decoder already has, and shown at that display frame: shown
+    /// when the GPU finished, it landed a frame early or late whenever the GPU's time varied.
+    static let ahead = 2.0
+    /// Glow frames made and waiting for their display frame, oldest first.
+    private var made: [(due: CFTimeInterval, wall: IOSurface, own: [(slot: Int, bars: [CGRect], glow: IOSurface)])] = []
+    /// The display link's last target: a glow frame due by then is late, and shows at once.
+    private var shownUpTo = 0.0
     /// When a lit tile last had a new frame.
     private var lastFresh = Date.distantPast
     /// How long the glow keeps drawing after the newest frame: an active area's move still
@@ -109,8 +113,9 @@ public final class GlowLayers {
             barLayers = [:]
         }
         guard !lit.isEmpty, let renderer else { return }
+        present(by: target, period: period)
         var fresh = false
-        let due = target + late.rounded() * period
+        let due = target + Self.ahead * period
         for (t, _, _, _) in lit {
             if let f = t.newFrame(at: due) {
                 t.lastFrame = f
@@ -129,16 +134,27 @@ public final class GlowLayers {
             if let s = slot?.0, f != s { own[items.count] = (t.slot, GlowGeometry.bars(slot: s, picture: f)) }
             items.append(GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill,
                                            tile: GlowGeometry.onCanvas(f, in: size), sides: sides,
-                                           active: feed.areas.current(t.slot, at: now),
+                                           active: feed.areas.current(t.slot, at: now + (due - target)),
                                            slot: slot.map { (GlowGeometry.onCanvas($0.0, in: size), $0.1) }))
         }
         renderer.render(items, size: GlowGeometry.canvas(for: size), own: Array(own.keys)) { [weak self] surface, mine in
             guard let self else { return }
-            self.show(wall: surface, own: own.compactMap { i, o in mine[i].map { (o.slot, o.bars, $0) } })
-            // committed now, it shows at the first display frame from here
-            let frames = max(0, ((CACurrentMediaTime() - target) / period).rounded(.up))
-            self.late += (frames - self.late) * 0.1
+            let frame = (due: due, wall: surface, own: own.compactMap { i, o in mine[i].map { (o.slot, o.bars, $0) } })
+            if due <= self.shownUpTo + period / 2 {
+                self.show(wall: frame.wall, own: frame.own)
+            } else {
+                self.made.append(frame)
+            }
         }
+    }
+
+    /// Shows the newest glow frame due at `target`, in the display link's tick for it, so it
+    /// lands with the video frames due then; older ones are dropped.
+    private func present(by target: CFTimeInterval, period: CFTimeInterval) {
+        shownUpTo = target
+        guard let i = made.lastIndex(where: { $0.due <= target + period / 2 }) else { return }
+        show(wall: made[i].wall, own: made[i].own)
+        made.removeFirst(i + 1)
     }
 
     /// Shows the wall's glow, and each cropped tile's own glow over it in its bars.
