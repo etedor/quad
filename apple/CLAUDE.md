@@ -19,7 +19,7 @@ swift test --filter QuadCoreTests      # unit tests
 make sweep                                 # layout engine invariants
 make playground                            # build/QuadPlayground.app: the bar and labels on mock state
 make tv-install QUAD_TEAM=8VL6X88U37       # tvOS on Office: Apple TV 4K (AppleTV6,2, A10X), UDID 06706d2ef8375b2a528280cc2a8ab5e719e1b3ea
-make tv-install QUAD_TEAM=8VL6X88U37 TV=living-room  # tvOS on Living Room: Apple TV 4K 3rd gen (AppleTV11,1), UDID 19c319555ac3cd1fb6c5949499f468cf14bd94df
+make tv-install QUAD_TEAM=8VL6X88U37 TV=living-room  # tvOS on Living Room: Apple TV 4K 2nd gen (AppleTV11,1, A12), UDID 19c319555ac3cd1fb6c5949499f468cf14bd94df
                                            # free-team profiles last 7 days per device; reinstalling renews them
 make ios-install QUAD_TEAM=8VL6X88U37 IOS_ID=00008150-001642C61100401C  # iOS: the same on the owner's iPhone "Pine"
 make tv-test / make ios-test               # UI tests in the simulator; the tvOS simulator beeps (navigation clicks), so run it only when needed
