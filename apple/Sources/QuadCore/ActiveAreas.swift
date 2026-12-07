@@ -34,11 +34,12 @@ public final class ActiveAreas {
     /// Reads the slots' frames off the main thread, and takes the areas found on it: reading
     /// four frames took 12–33 ms on Office's A10X, costing the glow a display tick or two each
     /// second. A read still running skips the next.
-    public func readInBackground(_ frames: [(slot: Int, frame: CVPixelBuffer)]) {
+    /// Each `frame` runs on that queue too, so a frame can be taken there.
+    public func readInBackground(_ frames: [(slot: Int, frame: () -> CVPixelBuffer?)]) {
         guard !reading, !frames.isEmpty else { return }
         reading = true
         measuring.async { [weak self] in
-            let found = frames.compactMap { f in GlowProbe.measure(f.frame).map { (f.slot, $0) } }
+            let found = frames.compactMap { f in f.frame().flatMap(GlowProbe.measure).map { (f.slot, $0) } }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.reading = false

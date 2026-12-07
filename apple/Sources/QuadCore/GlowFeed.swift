@@ -32,11 +32,14 @@ public final class GlowFeed {
     }
 
     /// Reads each shown tile's bars, for the glow and the crop; the wall calls it once a second.
-    /// A tile the glow draws already has its newest frame taken; the others give theirs here.
+    /// A tile the glow draws gives the frame the glow took; the others give a frame taken on the
+    /// read's queue, which leaves the glow's frames to the glow.
     public func readActiveAreas() {
+        let drawn = Set(emitters(at: Date()).map { ObjectIdentifier($0.tile) })
+        let now = CACurrentMediaTime()
         areas.readInBackground(shown.compactMap { t, _ in
-            if let f = t.newFrame() { t.lastFrame = f }
-            return t.lastFrame.map { (t.slot, $0) }
+            if drawn.contains(ObjectIdentifier(t)) { return t.lastFrame.map { f in (t.slot, { f }) } }
+            return t.glowOutput.map { out in (t.slot, { TileModel.take(from: out, at: now) }) }
         })
     }
 
@@ -72,6 +75,9 @@ public final class GlowLayers {
     /// smoothed. Frames are taken for that moment, as the video layers show them then; taken for
     /// the tick, the glow trailed the video by its GPU time and frames in flight.
     private var late = 0.0
+    // frames are taken on a queue of their own, a tile each in parallel
+    private static let taking = DispatchQueue(label: "net.et42.quad.glow-frames", qos: .userInteractive)
+    private var takingFrames = false
     /// When a lit tile last had a new frame.
     private var lastFresh = Date.distantPast
     /// How long the glow keeps drawing after the newest frame: an active area's move still
@@ -108,15 +114,33 @@ public final class GlowLayers {
             barLayers.values.forEach { $0.glow.removeFromSuperlayer() }
             barLayers = [:]
         }
-        guard !lit.isEmpty, let renderer else { return }
-        var fresh = false
+        guard !lit.isEmpty, renderer != nil else { return }
+        // a take still running: this tick's frames would only come after it
+        guard !takingFrames else { return }
+        takingFrames = true
         let due = target + late.rounded() * period
-        for (t, _, _, _) in lit {
-            if let f = t.newFrame(at: due) {
-                t.lastFrame = f
-                fresh = true
+        let tiles = lit.map(\.tile), outputs = tiles.map(\.glowOutput)
+        Self.taking.async { [weak self] in
+            var frames = [CVPixelBuffer?](repeating: nil, count: outputs.count)
+            frames.withUnsafeMutableBufferPointer { got in
+                DispatchQueue.concurrentPerform(iterations: got.count) { i in
+                    got[i] = outputs[i].flatMap { TileModel.take(from: $0, at: due) }
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.takingFrames = false
+                for (t, f) in zip(tiles, frames) { if let f { t.took(f) } }
+                self.draw(fresh: frames.contains { $0 != nil }, target: target, period: period)
             }
         }
+    }
+
+    /// Draws the glow from the tiles' newest frames.
+    private func draw(fresh: Bool, target: CFTimeInterval, period: CFTimeInterval) {
+        let now = Date()
+        let lit = feed.emitters(at: now)
+        guard !lit.isEmpty, let renderer else { return }
         if fresh { lastFresh = now }
         guard fresh || now.timeIntervalSince(lastFresh) < Self.settling else { return }
         let size = feed.size

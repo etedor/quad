@@ -59,7 +59,7 @@ private func surfaceImage(_ s: IOSurface) -> CGImage {
 func theGlowLooksTheSameFromSmallFrames(_ name: String, cropped: Bool) async throws {
     let active = cropped ? CGRect(x: 0.125, y: 0, width: 0.75, height: 1) : CGRect(x: 0, y: 0, width: 1, height: 1)
     let full = try await glow(try fixtureFrame(name, width: 1280, height: 720), active: active)
-    let small = try await glow(try fixtureFrame(name, width: 320, height: 180), active: active)
+    let small = try await glow(try fixtureFrame(name, width: TileModel.glowFrame.width, height: TileModel.glowFrame.height), active: active)
     let a = bytes(full), b = bytes(small)
     let worst = zip(a, b).map { abs(Int($0) - Int($1)) }.max()!
     if let dir = ProcessInfo.processInfo.environment["GLOW_SIZE_PNG_DIR"] {
@@ -83,7 +83,7 @@ func theGlowLooksTheSameFromSmallFrames(_ name: String, cropped: Bool) async thr
 
 @Test(arguments: ["bobross-easel.jpg", "bobross-backdrop.jpg"])
 func theBarProbeReadsSmallFrames(_ name: String) throws {
-    let frame = try fixtureFrame(name, width: 320, height: 180)
+    let frame = try fixtureFrame(name, width: TileModel.glowFrame.width, height: TileModel.glowFrame.height)
     let areas = ActiveAreas()
     areas.snaps = true
     for i in 0..<3 { areas.read(1, frame: frame, now: Date(timeIntervalSince1970: Double(i))) }

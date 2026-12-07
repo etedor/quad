@@ -28,8 +28,10 @@ public final class TileModel {
     private var shown = false
     // frames for the glow
     private var glowOut: AVPlayerItemVideoOutput?
-    /// The newest frame that `newFrame()` returned, kept for ticks when this tile has none.
+    /// The newest frame the glow took, kept for ticks when this tile has none.
     public var lastFrame: CVPixelBuffer?
+    /// The size of the frames the glow and the bar probe read, in pixels.
+    static let glowFrame = (width: 320, height: 180)
 
     var url: URL { ServerURL.stream(base, tile: slot) }
 
@@ -49,13 +51,22 @@ public final class TileModel {
         diag.watch(player)
     }
 
-    /// The newest frame due on screen by `hostTime`, if one arrived since the last call.
-    public func newFrame(at hostTime: CFTimeInterval = CACurrentMediaTime()) -> CVPixelBuffer? {
-        guard let out = glowOut else { return nil }
+    /// The tile's glow frames, for taking off the main thread.
+    var glowOutput: AVPlayerItemVideoOutput? { glowOut }
+
+    /// The newest frame due on screen by `hostTime` from a glow output, if one arrived since the
+    /// last take; any thread may call it. The output scales each frame here, about 3 ms on an
+    /// A10X: on the main thread four of them cost the display link ticks.
+    static func take(from out: AVPlayerItemVideoOutput, at hostTime: CFTimeInterval) -> CVPixelBuffer? {
         let t = out.itemTime(forHostTime: hostTime)
-        guard out.hasNewPixelBuffer(forItemTime: t), let frame = out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) else { return nil }
+        guard out.hasNewPixelBuffer(forItemTime: t) else { return nil }
+        return out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil)
+    }
+
+    /// Keeps a frame the glow took.
+    func took(_ frame: CVPixelBuffer) {
+        lastFrame = frame
         diag.frameArrived()
-        return frame
     }
 
     /// Plays this tile's sound or not. A tile that isn't heard has its audio track switched off,
@@ -105,11 +116,12 @@ public final class TileModel {
             Self.log.notice("slot \(self.slot) new item: \(why, privacy: .public)")
         }
         let item = AVPlayerItem(url: url)
-        // the decoder's own buffers, which Metal reads in place: asking for small frames scales
-        // each one in copyPixelBuffer, on the main thread, about 3 ms a frame on an A10X; the
-        // GPU reading full frames costs more, but frames in flight absorb that
+        // small frames, scaled by VideoToolbox: the glow's canvas is 10 pt a pixel and blurred,
+        // and the bar probe reads 320 cells across, so 320 × 180 looks the same; reading full
+        // 1080p frames took most of 10 ms of an A10X's GPU a glow frame
         let out = AVPlayerItemVideoOutput(pixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferWidthKey as String: TileModel.glowFrame.width, kCVPixelBufferHeightKey as String: TileModel.glowFrame.height,
             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
             kCVPixelBufferMetalCompatibilityKey as String: true,
         ])
