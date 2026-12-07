@@ -33,6 +33,9 @@ public final class TileModel {
 
     var url: URL { ServerURL.stream(base, tile: slot) }
 
+    /// The size of the frames the glow and the bar probe read, in pixels.
+    static let glowFrame = (width: 320, height: 180)
+
     public init(slot: Int, base: URL) {
         self.slot = slot
         self.base = base
@@ -105,9 +108,12 @@ public final class TileModel {
             Self.log.notice("slot \(self.slot) new item: \(why, privacy: .public)")
         }
         let item = AVPlayerItem(url: url)
-        // the decoder's own buffers, which Metal reads in place: no copy, no conversion
+        // small frames, scaled by VideoToolbox: the glow's canvas is 10 pt a pixel and blurred,
+        // and the bar probe reads 320 cells across, so 320 × 180 looks the same; at full size
+        // the glow's picture passes read four 1080p frames, which on an A10X took most of 10 ms
         let out = AVPlayerItemVideoOutput(pixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferWidthKey as String: TileModel.glowFrame.width, kCVPixelBufferHeightKey as String: TileModel.glowFrame.height,
             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
             kCVPixelBufferMetalCompatibilityKey as String: true,
         ])

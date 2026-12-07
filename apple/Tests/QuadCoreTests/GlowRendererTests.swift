@@ -169,3 +169,32 @@ private func oklab(_ px: [Double]) -> SIMD3<Double> {
     #expect(step < 12, "a hard step down the strip: \(step)")
     #expect(off < 0.03, "a hue far from both neighbours: \(off)")
 }
+
+@MainActor @Test func framesInFlightDrawTheSameGlow() async throws {
+    // the same tile drawn again and again, several frames on the GPU at once: each frame's own
+    // canvases give the same glow, and only the newest frame reaches the screen
+    let r = try #require(GlowRenderer(washSigma: 16, spillSigma: 8))
+    let tile = CGRect(x: 100, y: 120, width: 100, height: 56)
+    let grown = { (s: Double) in tile.insetBy(dx: -tile.width * (s - 1) / 2, dy: -tile.height * (s - 1) / 2) }
+    let item = GlowRenderer.Item(frame: picture(y: 63, cb: 102, cr: 240), wash: grown(2.2), spill: grown(1.3), tile: tile, sides: [.top, .left])
+    func bytes(_ s: IOSurface) -> [UInt8] {
+        s.lock(options: .readOnly, seed: nil)
+        defer { s.unlock(options: .readOnly, seed: nil) }
+        return (0..<s.height).flatMap { y in (0..<s.width * 4).map { (s.baseAddress + y * s.bytesPerRow).load(fromByteOffset: $0, as: UInt8.self) } }
+    }
+    var shown: [[UInt8]] = []
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        var left = 6
+        for _ in 0..<6 {
+            r.render([item], size: CGSize(width: 300, height: 300)) { s in
+                shown.append(bytes(s))
+                left -= 1
+            }
+        }
+        // the frames past the third find all three in flight and are skipped
+        func wait() { if shown.count >= 3 || left == 0 { done.resume() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: wait) } }
+        wait()
+    }
+    #expect(shown.count == 3, "three frames in flight at once: \(shown.count)")
+    #expect(shown.allSatisfy { $0 == shown[0] }, "each frame's canvases give the same glow")
+}
