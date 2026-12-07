@@ -110,7 +110,7 @@ private func emitters(_ active: [Int: CGRect]) -> [Int: (picture: CGRect, sides:
     let item = GlowRenderer.Item(frame: frame, wash: grown(2.2), spill: grown(1.3), tile: picture, sides: [.left, .right],
                                  slot: (slot, []))
     let surface: IOSurface = await withCheckedContinuation { done in
-        r.render([item], size: CGSize(width: 360, height: 300)) { done.resume(returning: $0) }
+        r.render([item], size: CGSize(width: 360, height: 300)) { done.resume(returning: eightBit($0)) }
     }
     surface.lock(options: .readOnly, seed: nil)
     defer { surface.unlock(options: .readOnly, seed: nil) }

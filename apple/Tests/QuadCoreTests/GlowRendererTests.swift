@@ -33,7 +33,7 @@ private func picture(y: UInt8, cb: UInt8, cr: UInt8) -> CVPixelBuffer {
     let item = GlowRenderer.Item(frame: picture(y: 63, cb: 102, cr: 240), wash: grown(2.2), spill: grown(1.3),
                                  tile: tile, sides: [.top])
     let surface: IOSurface = await withCheckedContinuation { done in
-        r.render([item], size: CGSize(width: 300, height: 300)) { done.resume(returning: $0) }
+        r.render([item], size: CGSize(width: 300, height: 300)) { done.resume(returning: eightBit($0)) }
     }
     surface.lock(options: .readOnly, seed: nil)
     defer { surface.unlock(options: .readOnly, seed: nil) }
@@ -59,7 +59,7 @@ private func picture(y: UInt8, cb: UInt8, cr: UInt8) -> CVPixelBuffer {
     }
     let yellow = picture(y: 219, cb: 16, cr: 138), blue = picture(y: 32, cb: 240, cr: 118)
     let surface: IOSurface = await withCheckedContinuation { done in
-        r.render([item(yellow, 50), item(blue, 150)], size: CGSize(width: 300, height: 300)) { done.resume(returning: $0) }
+        r.render([item(yellow, 50), item(blue, 150)], size: CGSize(width: 300, height: 300)) { done.resume(returning: eightBit($0)) }
     }
     surface.lock(options: .readOnly, seed: nil)
     defer { surface.unlock(options: .readOnly, seed: nil) }
@@ -95,7 +95,7 @@ private func picture(r: Double, g: Double, b: Double) -> CVPixelBuffer {
                                  tile: GlowGeometry.onCanvas(p.frame, in: size), sides: sides[p.slot] ?? [])
     }
     let glow: IOSurface = await withCheckedContinuation { done in
-        r.render(items, size: GlowGeometry.canvas(for: size)) { done.resume(returning: $0) }
+        r.render(items, size: GlowGeometry.canvas(for: size)) { done.resume(returning: eightBit($0)) }
     }
     return (glow, size, placed.map { ($0.frame, colours[$0.slot - 1]) })
 }

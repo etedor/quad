@@ -143,3 +143,57 @@ private func pixel(_ s: (bytes: [UInt8], width: Int), _ x: Int, _ y: Int) -> [In
         }
     }
 }
+
+@MainActor @Test func theGlowsFadesDitherRatherThanBand() async throws {
+    // 1 large and 3 small at 1920 × 1080, dim pictures: in 8 bits the strips' fades fell into
+    // bands of one value hundreds of points long; from a float glow Core Animation dithers them
+    let size = CGSize(width: 1920, height: 1080)
+    let slots = [CGRect(x: 0, y: 135, width: 1440, height: 810), CGRect(x: 1440, y: 0, width: 480, height: 270),
+                 CGRect(x: 1440, y: 270, width: 480, height: 270), CGRect(x: 1440, y: 540, width: 480, height: 270)]
+    let frames = [frame { _, _ in (60, 140, 120) }, frame { _, _ in (80, 110, 150) }, frame { _, _ in (45, 128, 128) }, frame { _, _ in (70, 150, 110) }]
+    let placed = slots.indices.map { (slot: $0 + 1, frame: slots[$0], active: whole) }
+    let items = GlowGeometry.emitters(placed, in: size).map { e in
+        let r = GlowGeometry.rects(for: e.picture, in: size)
+        return GlowRenderer.Item(frame: frames[e.slot - 1], wash: r.wash, spill: r.spill, tile: GlowGeometry.onCanvas(e.picture, in: size),
+                                 sides: e.sides, active: whole, slot: (GlowGeometry.onCanvas(e.frame, in: size), e.slotSides))
+    }
+    let renderer = try #require(GlowRenderer(washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
+                                             spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)))
+    let wall: IOSurface = await withCheckedContinuation { done in
+        renderer.render(items, size: GlowGeometry.canvas(for: size)) { done.resume(returning: $0) }
+    }
+    let feed = GlowFeed()
+    feed.update([], tiles: [], size: size, cropBars: true)
+    let view = GlowNSView(feed: feed)
+    view.frame = CGRect(origin: .zero, size: size)
+    view.layout()
+    view.show(wall: wall, own: [])
+    let root = try #require(view.layer)
+    root.backgroundColor = CGColor(gray: 0, alpha: 1)
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let w = Int(size.width), h = Int(size.height)
+    let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+    d.usage = [.renderTarget, .shaderRead]
+    d.storageMode = .shared
+    let texture = try #require(device.makeTexture(descriptor: d))
+    let ca = CARenderer(mtlTexture: texture, options: [kCARendererColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
+    ca.layer = root
+    ca.bounds = root.bounds
+    CATransaction.flush()
+    ca.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
+    ca.addUpdate(root.bounds)
+    ca.render()
+    ca.endFrame()
+    try await Task.sleep(for: .milliseconds(300))
+    var bgra = [UInt8](repeating: 0, count: w * h * 4)
+    texture.getBytes(&bgra, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+    // the longest run of one value along a row through each strip; rows run up from the bottom
+    func longestRun(_ y: Int) -> Int {
+        let row = (0..<1440).map { x in let i = ((h - 1 - y) * w + x) * 4; return [bgra[i], bgra[i + 1], bgra[i + 2]] }
+        var best = 1, run = 1
+        for i in 1..<row.count { run = row[i] == row[i - 1] ? run + 1 : 1; best = max(best, run) }
+        return best
+    }
+    let top = longestRun(67), bottom = longestRun(1012)
+    #expect(top < 40 && bottom < 40, "bands along the strips: top \(top) pt, bottom \(bottom) pt")
+}

@@ -33,7 +33,7 @@ private func fixtureFrame(_ name: String, width: Int, height: Int) throws -> CVP
                                  sides: e.sides, active: active, slot: (GlowGeometry.onCanvas(e.frame, in: size), e.slotSides))
     let renderer = try #require(GlowRenderer(washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
                                              spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)))
-    return await withCheckedContinuation { done in renderer.render([item], size: GlowGeometry.canvas(for: size)) { done.resume(returning: $0) } }
+    return await withCheckedContinuation { done in renderer.render([item], size: GlowGeometry.canvas(for: size)) { done.resume(returning: eightBit($0)) } }
 }
 
 private func bytes(_ s: IOSurface) -> [UInt8] {
