@@ -68,6 +68,11 @@ public final class GlowLayers {
         washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
         spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)
     )
+    /// When a lit tile last had a new frame.
+    private var lastFresh = Date.distantPast
+    /// How long the glow keeps drawing after the newest frame: an active area's move still
+    /// changes it, at the display's rate whatever the streams' rate.
+    static let settling: TimeInterval = 1
 
     public init(feed: GlowFeed, host: CALayer, flipped: Bool) {
         self.feed = feed
@@ -88,7 +93,8 @@ public final class GlowLayers {
         CATransaction.commit()
     }
 
-    /// Redraws the glow when any lit tile has a new frame; the host calls it on each display frame.
+    /// Redraws the glow when any lit tile has a new frame, and on every display frame for a while
+    /// after; the host calls it on each display frame.
     public func tick() {
         let now = Date()
         let lit = feed.emitters(at: now)
@@ -105,7 +111,8 @@ public final class GlowLayers {
                 fresh = true
             }
         }
-        guard fresh else { return }
+        if fresh { lastFresh = now }
+        guard fresh || now.timeIntervalSince(lastFresh) < Self.settling else { return }
         let size = feed.size
         var items: [GlowRenderer.Item] = []
         // a cropped tile's bars show its own glow, the wall's less its neighbours'
