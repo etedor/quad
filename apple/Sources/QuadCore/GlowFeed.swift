@@ -34,10 +34,10 @@ public final class GlowFeed {
     /// Reads each shown tile's bars, for the glow and the crop; the wall calls it once a second.
     /// A tile the glow draws already has its newest frame taken; the others give theirs here.
     public func readActiveAreas() {
-        for (t, _) in shown {
+        areas.readInBackground(shown.compactMap { t, _ in
             if let f = t.newFrame() { t.lastFrame = f }
-            if let f = t.lastFrame { areas.read(t.slot, frame: f) }
-        }
+            return t.lastFrame.map { (t.slot, $0) }
+        })
     }
 
     /// What gives light this frame: each tile with its picture's frame, the sides it lights, and,
