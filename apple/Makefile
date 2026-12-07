@@ -31,8 +31,12 @@ playground:
 # the Apple TV app: XcodeGen writes Quad.xcodeproj from project.yml, and xcodebuild signs with
 # the team in QUAD_TEAM (automatic signing; a free Apple ID's personal team works)
 TV_APP := .build/tv/Build/Products/Release-appletvos/Quad.app
-# the Apple TV named Office; xcodebuild and devicectl find a network-paired TV reliably by UDID
-TV_ID ?= 06706d2ef8375b2a528280cc2a8ab5e719e1b3ea
+# the Apple TVs, by UDID, which xcodebuild and devicectl find a network-paired TV by reliably:
+# TV=office (Apple TV 4K, A10X) or TV=living-room (Apple TV 4K, 3rd generation); or TV_ID=<udid>
+OFFICE_TV := 06706d2ef8375b2a528280cc2a8ab5e719e1b3ea
+LIVING_ROOM_TV := 19c319555ac3cd1fb6c5949499f468cf14bd94df
+TV ?= office
+TV_ID ?= $(if $(filter living-room,$(TV)),$(LIVING_ROOM_TV),$(OFFICE_TV))
 
 tv-project:
 	nix run nixpkgs#xcodegen -- generate --spec project.yml
