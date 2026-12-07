@@ -68,6 +68,10 @@ public final class GlowLayers {
         washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
         spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)
     )
+    /// How many display frames after the display link's target a glow frame reaches the screen,
+    /// smoothed. Frames are taken for that moment, as the video layers show them then; taken for
+    /// the tick, the glow trailed the video by its GPU time and frames in flight.
+    private var late = 0.0
     /// When a lit tile last had a new frame.
     private var lastFresh = Date.distantPast
     /// How long the glow keeps drawing after the newest frame: an active area's move still
@@ -95,7 +99,8 @@ public final class GlowLayers {
 
     /// Redraws the glow when any lit tile has a new frame, and on every display frame for a while
     /// after; the host calls it on each display frame.
-    public func tick() {
+    /// `target` is the display link's target timestamp, `period` its frame duration.
+    public func tick(target: CFTimeInterval = CACurrentMediaTime(), period: CFTimeInterval = 1.0 / 60) {
         let now = Date()
         let lit = feed.emitters(at: now)
         glowLayer.isHidden = lit.isEmpty
@@ -105,8 +110,9 @@ public final class GlowLayers {
         }
         guard !lit.isEmpty, let renderer else { return }
         var fresh = false
+        let due = target + late.rounded() * period
         for (t, _, _, _) in lit {
-            if let f = t.newFrame() {
+            if let f = t.newFrame(at: due) {
                 t.lastFrame = f
                 fresh = true
             }
@@ -127,7 +133,11 @@ public final class GlowLayers {
                                            slot: slot.map { (GlowGeometry.onCanvas($0.0, in: size), $0.1) }))
         }
         renderer.render(items, size: GlowGeometry.canvas(for: size), own: Array(own.keys)) { [weak self] surface, mine in
-            self?.show(wall: surface, own: own.compactMap { i, o in mine[i].map { (o.slot, o.bars, $0) } })
+            guard let self else { return }
+            self.show(wall: surface, own: own.compactMap { i, o in mine[i].map { (o.slot, o.bars, $0) } })
+            // committed now, it shows at the first display frame from here
+            let frames = max(0, ((CACurrentMediaTime() - target) / period).rounded(.up))
+            self.late += (frames - self.late) * 0.1
         }
     }
 

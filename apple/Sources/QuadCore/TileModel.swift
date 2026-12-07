@@ -49,10 +49,10 @@ public final class TileModel {
         diag.watch(player)
     }
 
-    /// The newest frame, if one arrived since the last call.
-    public func newFrame() -> CVPixelBuffer? {
+    /// The newest frame due on screen by `hostTime`, if one arrived since the last call.
+    public func newFrame(at hostTime: CFTimeInterval = CACurrentMediaTime()) -> CVPixelBuffer? {
         guard let out = glowOut else { return nil }
-        let t = out.itemTime(forHostTime: CACurrentMediaTime())
+        let t = out.itemTime(forHostTime: hostTime)
         guard out.hasNewPixelBuffer(forItemTime: t), let frame = out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) else { return nil }
         diag.frameArrived()
         return frame

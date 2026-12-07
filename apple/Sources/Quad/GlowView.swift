@@ -32,7 +32,7 @@ final class GlowNSView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard link == nil, window != nil else { return }
-        let l = displayLink(target: self, selector: #selector(tick))
+        let l = displayLink(target: self, selector: #selector(tick(_:)))
         l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
         l.add(to: .main, forMode: .common)
         link = l
@@ -45,7 +45,7 @@ final class GlowNSView: NSView {
 
     func relayout() { glow.layout() }
 
-    @objc private func tick() { glow.tick() }
+    @objc private func tick(_ l: CADisplayLink) { glow.tick(target: l.targetTimestamp, period: l.targetTimestamp - l.timestamp) }
 
     /// Shows the wall's glow, and each cropped tile's own glow over it in its bars.
     func show(wall: IOSurface, own: [(slot: Int, bars: [CGRect], glow: IOSurface)]) { glow.show(wall: wall, own: own) }

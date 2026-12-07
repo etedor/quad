@@ -32,7 +32,7 @@ final class GlowUIView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard link == nil, window != nil else { return }
-        let l = CADisplayLink(target: self, selector: #selector(tick))
+        let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
         l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
         l.add(to: .main, forMode: .common)
         link = l
@@ -52,5 +52,5 @@ final class GlowUIView: UIView {
         glow.layout()
     }
 
-    @objc private func tick() { glow.tick() }
+    @objc private func tick(_ l: CADisplayLink) { glow.tick(target: l.targetTimestamp, period: l.targetTimestamp - l.timestamp) }
 }
