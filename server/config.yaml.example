@@ -12,6 +12,10 @@ credentials:
 diversity_bonus: 25      # bonus points for streams in new categories
 stability_bonus: 30      # bonus points for streams already in quad
 
+# slot order: score puts the best score in slot 1 (the largest tile); stable keeps
+# each stream in its slot (default: score)
+sort_mode: score
+
 # optional webhook notifications
 webhook:
   enabled: false

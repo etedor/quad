@@ -25,6 +25,8 @@ def make_config(**bonuses: int) -> Config:
         credentials=Credentials(username="test", secret="test"),
         rulesets=[],
         priorities={},
+        # these tests pin down holds and swaps against stable slots
+        sort_mode="stable",
         **bonuses,
     )
 

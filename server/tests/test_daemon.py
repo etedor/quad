@@ -195,7 +195,12 @@ def write_config(
     **extra: Any,
 ) -> None:
     """Write a config file (JSON is YAML) with all channels in one group."""
-    data: dict[str, Any] = {"mode": mode, "priorities": {100: [{"urls": list(channels)}]}}
+    # stable slots: most tests follow a channel by its slot; TestSortByScore covers score
+    data: dict[str, Any] = {
+        "mode": mode,
+        "priorities": {100: [{"urls": list(channels)}]},
+        "sort_mode": "stable",
+    }
     if mode != "local":
         data["credentials"] = {"username": "user", "secret": secret}
     data.update(extra)
@@ -1572,6 +1577,24 @@ class TestSoftHolds:
         assert first.overrides.holds == {1: Hold("e", "b", soft=True, priority=100)}
         second = make_daemon()
         assert second.overrides == first.overrides
+
+
+class TestSortByScore:
+    """A config without sort_mode seats by score, end to end."""
+
+    def _write(self, path: Path, priorities: dict[int, list[str]]) -> None:
+        groups = {p: [{"urls": urls}] for p, urls in priorities.items()}
+        path.write_text(json.dumps({"mode": "local", "priorities": groups}))
+
+    async def test_the_relay_follows_the_scores(self, make_daemon, config_path):
+        self._write(config_path, {300: ["a"], 200: ["b"], 100: ["c", "d"]})
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            assert store_channels(daemon) == ["a", "b", "c", "d"]
+            self._write(config_path, {400: ["d"], 300: ["a"], 200: ["b"], 100: ["c"]})
+            await loops.refresh()
+        assert store_channels(daemon) == ["d", "a", "b", "c"]
 
 
 class TestCategoryPicks:

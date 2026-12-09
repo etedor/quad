@@ -128,6 +128,7 @@ def compose(
         return state
     new, on_screen = _compose(pool, state, overrides, config)
     _log_changes(state, new, on_screen)
+    _log_reorder(state, new, on_screen)
     return new
 
 
@@ -182,7 +183,11 @@ def _compose(
     )
     adjusted.sort(key=lambda s: (s.priority, s.tiebreaker), reverse=True)
     selected = _select_top(adjusted, 4 - len(pinned))
-    seated = _seat(selected, existing_streams, pinned.values())
+    if config.sort_mode == "score":
+        held = {c: slot for c, (slot, _) in soft.items()}
+        seated = _seat_by_score(selected, state, pinned.values(), held)
+    else:
+        seated = _seat(selected, existing_streams, pinned.values())
 
     new = QuadState(
         quad=Quad([(s.stream.master_url or s.stream.url) if s else "" for s in seated]),
@@ -424,6 +429,58 @@ def _seat(
             seats[i] = next(newcomers, None)
 
     return seats
+
+
+def _seat_by_score(
+    selected: list[PrioritizedStream],
+    state: QuadState,
+    pinned: Iterable[PrioritizedStream],
+    soft: Mapping[str, int],
+) -> list[PrioritizedStream | None]:
+    """Seat pinned streams and soft holders in their slots, then the rest by score.
+
+    The best score takes the lowest free slot. Equal scores keep the order they
+    stand in on screen, newcomers after; never dict order, or equal scores would
+    trade slots from one composition to the next.
+    """
+    seats: list[PrioritizedStream | None] = [None, None, None, None]
+    for stream in pinned:
+        assert stream.position is not None
+        seats[stream.position] = stream
+    rest = []
+    for stream in selected:
+        # a soft holder away from its tile loses its hold (overrides.lose)
+        slot = soft.get(stream.stream.channel)
+        if slot is not None and seats[slot] is None:
+            seats[slot] = stream
+        else:
+            rest.append(stream)
+    current = state.positions
+    rest.sort(
+        key=lambda s: (
+            -s.priority,
+            current.get(s.stream.channel, len(seats)),
+            -s.tiebreaker,
+            s.stream.channel,
+        )
+    )
+    free = [i for i, seat in enumerate(seats) if seat is None]
+    for slot, stream in zip(free, rest, strict=False):
+        seats[slot] = stream
+    return seats
+
+
+def _log_reorder(previous: QuadState, new: QuadState, on_screen: list[PrioritizedStream]) -> None:
+    """Log channels that stayed on screen but changed slots, with the scores that moved them."""
+    before, after = previous.positions, new.positions
+    if not any(c in before and before[c] != slot for c, slot in after.items()):
+        return
+    logger.info(
+        "quad reordered by score",
+        before=list(previous.channels),
+        after=list(new.channels),
+        scores={s.stream.channel: s.priority for s in on_screen},
+    )
 
 
 def _log_changes(previous: QuadState, new: QuadState, on_screen: list[PrioritizedStream]) -> None:

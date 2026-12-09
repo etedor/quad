@@ -1,9 +1,12 @@
 """Tests for quad composition."""
 
+from dataclasses import replace
+
 import pytest
+import structlog.testing
 
 from quadlink.config.models import Config, Credentials
-from quadlink.quad import Overrides, QuadState, compose
+from quadlink.quad import Hold, Overrides, QuadState, compose
 from quadlink.types import Metadata, PrioritizedStream, Quad, Stream
 
 
@@ -16,6 +19,7 @@ def minimal_config():
         priorities={},
         diversity_bonus=25,
         stability_bonus=30,
+        sort_mode="stable",
     )
 
 
@@ -493,3 +497,97 @@ def test_empty_pool_keeps_the_state(minimal_config):
     assert state == previous
     assert state.positions == {"a": 0}
     assert state.categories == {"a": "Games"}
+
+
+def _scored(**settings: int) -> Config:
+    """Score mode, as a config that does not set sort_mode gets."""
+    return Config(
+        credentials=Credentials(username="test", secret="test"),
+        rulesets=[],
+        priorities={},
+        **settings,
+    )
+
+
+def _on(*channels: str) -> QuadState:
+    return QuadState(channels=tuple(channels))
+
+
+class TestSortByScore:
+    def test_score_is_the_default(self):
+        assert _scored().sort_mode == "score"
+
+    def test_the_best_score_takes_slot_one(self):
+        pool = [
+            make_stream("a", "A", 100),
+            make_stream("b", "B", 300),
+            make_stream("c", "C", 200),
+            make_stream("d", "D", 150),
+        ]
+        state = compose(pool, QuadState(), Overrides(), _scored())
+        assert state.channels == ("b", "c", "d", "a")
+
+    def test_a_channel_on_screen_moves_up_when_its_score_rises(self):
+        config = _scored()
+        state = _on("a", "b", "c", "d")
+        pool = [
+            make_stream(c, c.upper(), p) for c, p in zip("abcd", (400, 300, 200, 100), strict=True)
+        ]
+        pool[3] = make_stream("d", "D", 500)
+        with structlog.testing.capture_logs() as logs:
+            state = compose(pool, state, Overrides(), config)
+        assert state.channels == ("d", "a", "b", "c")
+        [line] = [e for e in logs if e["event"] == "quad reordered by score"]
+        assert line["before"] == ["a", "b", "c", "d"] and line["after"] == ["d", "a", "b", "c"]
+        # the scores selection used: priority plus the stability bonus
+        assert line["scores"] == {"d": 530, "a": 430, "b": 330, "c": 230}
+
+    def test_equal_scores_keep_their_order_from_one_refresh_to_the_next(self):
+        config = _scored()
+        state = _on("c", "a", "d", "b")
+        for round_ in range(6):
+            # selection's random tiebreakers change every refresh
+            pool = [
+                replace(make_stream(c, "Games", 100), tiebreaker=(round_ * 0.37 + i * 0.29) % 1)
+                for i, c in enumerate("abcd")
+            ]
+            state = compose(pool, state, Overrides(), config)
+            assert state.channels == ("c", "a", "d", "b")
+
+    def test_a_newcomer_takes_its_place_by_score(self):
+        config = _scored()
+        state = _on("a", "b", "c", "")
+        pool = [
+            make_stream("a", "A", 300),
+            make_stream("b", "B", 200),
+            make_stream("c", "C", 100),
+            make_stream("n", "N", 250),
+        ]
+        # n: 250 + 25 (a new category) beats b: 200 + 30 (on screen)
+        assert compose(pool, state, Overrides(), config).channels == ("a", "n", "b", "c")
+
+    def test_on_a_tie_the_channel_on_screen_keeps_the_earlier_slot(self):
+        # no diversity bonus and the least stability bonus: a 100 + 1 ties n 101
+        config = _scored(diversity_bonus=0, stability_bonus=1)
+        state = _on("", "a", "", "")
+        pool = [make_stream("n", "Games", 101), make_stream("a", "Games", 100)]
+        assert compose(pool, state, Overrides(), config).channels == ("a", "n", "", "")
+
+    def test_held_slots_keep_their_channels_and_the_rest_sort_around_them(self):
+        config = _scored()
+        state = _on("a", "b", "c", "d")
+        pool = [
+            make_stream(c, c.upper(), p) for c, p in zip("abcd", (100, 200, 300, 400), strict=True)
+        ]
+        held = Overrides(holds={0: Hold("a"), 2: Hold("b", soft=True)})
+        assert compose(pool, state, held, config).channels == ("a", "d", "b", "c")
+
+    def test_stable_mode_keeps_each_channel_in_its_slot(self):
+        config = _scored(sort_mode="stable")  # type: ignore[arg-type]
+        state = _on("a", "b", "c", "d")
+        pool = [
+            make_stream(c, c.upper(), p) for c, p in zip("abcd", (100, 200, 300, 400), strict=True)
+        ]
+        with structlog.testing.capture_logs() as logs:
+            assert compose(pool, state, Overrides(), config).channels == ("a", "b", "c", "d")
+        assert not [e for e in logs if e["event"] == "quad reordered by score"]
