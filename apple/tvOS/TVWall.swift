@@ -170,16 +170,19 @@ struct TVWall: View {
         .labelStyle(.iconOnly)
     }
 
-    /// A tile's menu: its stream, Listen or Mute, Lock or Unlock, and Swap with More inside.
+    /// A tile's menu: its stream, Listen or Mute, Lock and Unlock as the slot's hold allows, and
+    /// Swap with More inside.
     private func tileMenu(_ n: Int) -> some View {
         let me = WallState.entry(for: n, in: client.state)
         let audio = model.audioItem(for: n)
-        let lock = WallState.lockItem(for: n, in: client.state)
+        let locks = WallState.lockItems(for: n, in: client.state)
         return Menu {
             Section(me.subtitle.map { "\(me.title) · \($0)" } ?? me.title) {
                 Button { model.chooseAudio(n) } label: { Label(audio.title, systemImage: audio.symbol) }
-                Button { lock.action.map(client.send) } label: { Label(lock.title, systemImage: lock.symbol) }
-                    .disabled(lock.action == nil)
+                ForEach(locks, id: \.title) { lock in
+                    Button { lock.action.map(client.send) } label: { Label(lock.title, systemImage: lock.symbol) }
+                        .disabled(lock.action == nil)
+                }
                 Menu {
                     SwapItems(slot: n, state: client.state, send: client.send)
                 } label: {
