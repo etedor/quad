@@ -395,8 +395,9 @@ class Daemon:
         if config is None or not pool:
             return
 
+        peers = {c for c in self.quad_state.channels if c}
         self.quad_state = state = compose(pool, self.quad_state, self.overrides, config)
-        overrides = actions.lose(self.overrides, state, {c.stream.channel for c in pool})
+        overrides = actions.lose(self.overrides, state, {c.stream.channel for c in pool}, peers)
         if overrides != self.overrides:
             lost = sorted(self.overrides.pins.keys() - overrides.pins.keys())
             logger.info("soft holds lost", channels=lost)
@@ -455,7 +456,7 @@ class Daemon:
         )
 
     async def swap(self, a: int, b: int) -> None:
-        """Move a's channel onto b and b's onto a; a's channel holds b hard."""
+        """Move a's channel onto b and b's onto a; each holds its new tile softly."""
         # with nothing to recompose from, the moved quad_state would never reach the relay
         if self._config is None or not self._pool:
             raise OverrideError("no live channels yet: wait for a refresh that finds one")

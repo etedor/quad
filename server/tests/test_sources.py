@@ -194,10 +194,12 @@ class TestFixedSlot:
         assert state.channels[1] and state.channels[1] != "sky"
         _assert_once(state)
 
-    def test_a_soft_hold_elsewhere_competes_instead_of_snapping_back(self):
-        # three others: the source is on screen either way, and the hold decides where
+    def test_a_soft_hold_elsewhere_keeps_it_there_instead_of_snapping_back(self):
         pool = [_stream(c, 500) for c in "abc"] + [_stream("sky", 1, True)]
-        state = _quad(pool, QuadState(), Overrides(holds={3: Hold("sky", soft=True)}))
+        state = _quad(pool, QuadState())
+        assert state.channels[1] == "sky"
+        # the channels on screen outscore it, but a soft hold yields to newcomers only
+        state = _quad(pool, state, Overrides(holds={3: Hold("sky", soft=True)}))
         assert state.channels[3] == "sky"
         _assert_once(state)
 

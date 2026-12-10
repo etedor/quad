@@ -57,7 +57,7 @@ def place(
     if on == slot:
         return overrides, state
     if on is not None:
-        return swap(overrides, state, on, slot)
+        return _exchange(overrides, state, on, slot, aside=False)
     holds = {s: _forget(h) if h.replaced == channel else h for s, h in overrides.holds.items()}
     for held in [s for s, h in holds.items() if h.holder == channel]:
         holds, state = _end(holds, state, held)
@@ -78,27 +78,37 @@ def place(
 def swap(overrides: Overrides, state: QuadState, a: int, b: int) -> Result:
     """Move a's channel onto b and b's onto a; a hold moves with its holder, list and all.
 
-    a's channel is the one dragged: unheld, it holds b hard, as a drop does. It
-    replaced nothing, since b's channel stays on screen, so an unpin leaves b to
-    selection. b's channel moves without a new hold.
+    Each unheld channel that moves holds its new tile softly: the sort leaves it
+    there, and only a newcomer that outscores it takes the tile. Neither hold
+    replaced anything, since both channels stay on screen, so an unpin leaves
+    the tile to selection.
     """
     _check_slot(a)
     _check_slot(b)
     if a == b:
         return overrides, state
+    return _exchange(overrides, state, a, b, aside=True)
+
+
+def _exchange(overrides: Overrides, state: QuadState, a: int, b: int, aside: bool) -> Result:
+    """Exchange two tiles' channels; a hold moves with its holder.
+
+    An unheld a's channel holds b: softly for a swap (aside), hard for a drop. An
+    unheld b's channel holds a softly for a swap, and not at all for a drop.
+    """
     holds = {s: h for s, h in overrides.holds.items() if s not in (a, b)}
-    if a in overrides.holds:
-        holds[b] = overrides.holds[a]
-    elif state.channels[a]:
-        holds[b] = Hold(state.channels[a])
-    if b in overrides.holds:
-        holds[a] = overrides.holds[b]
+    fresh = set()
+    for source, target in ((a, b), (b, a)):
+        if source in overrides.holds:
+            holds[target] = overrides.holds[source]
+        elif (channel := state.channels[source]) and (aside or source == a):
+            holds[target] = Hold(channel, soft=aside)
+            fresh.add(channel)
     channels = list(state.channels)
     urls = state.quad.to_list()
     channels[a], channels[b] = channels[b], channels[a]
     urls[a], urls[b] = urls[b], urls[a]
     new_state = replace(state, quad=Quad(urls), channels=tuple(channels))
-    fresh = () if a in overrides.holds else {state.channels[a]}
     return _build(overrides, holds, fresh=fresh), new_state
 
 
@@ -118,17 +128,24 @@ def lock(overrides: Overrides, state: QuadState, slot: int, soft: bool) -> Resul
     return _build(overrides, {**overrides.holds, slot: hold}), state
 
 
-def lose(overrides: Overrides, state: QuadState, pool: Collection[str]) -> Overrides:
+def lose(
+    overrides: Overrides, state: QuadState, pool: Collection[str], peers: Collection[str] = ()
+) -> Overrides:
     """End every soft hold whose holder is in the pool but off its tile in state.
 
     Composition puts a soft holder in the pool on its tile unless a stream
     outscored it there; that stream keeps the tile, and the replaced channel is
     forgotten. A soft holder out of the pool keeps its hold through the grace.
+    peers are the channels on screen before this composition: a soft hold is
+    lost to a newcomer only, so one of them on the tile leaves the hold standing.
     """
     lost = [
         slot
         for slot, h in overrides.holds.items()
-        if h.soft and h.holder in pool and state.channels[slot] != h.holder
+        if h.soft
+        and h.holder in pool
+        and state.channels[slot] != h.holder
+        and state.channels[slot] not in peers
     ]
     if not lost:
         return overrides

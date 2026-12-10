@@ -189,6 +189,8 @@ class Config(BaseSettings):
         stability_bonus: Points added for streams already in quad.
         category_continuity_bonus: Points for replacing departed category.
         pin_bonus: Points added to a soft pin's score, on top of the stability bonus.
+        sort_mode: How channels on screen get their slots: "score" puts the best score
+            in slot 1 and so on, "stable" keeps each channel in its slot.
         webhook: Webhook notification settings.
         proxy_playlist: Twitch playlist proxy URL for ad-free streams.
         low_latency: Enable low-latency streaming mode.
@@ -213,6 +215,7 @@ class Config(BaseSettings):
     stability_bonus: int = 30
     category_continuity_bonus: int = 10
     pin_bonus: int = 50
+    sort_mode: Literal["score", "stable"] = "score"
 
     webhook: Webhook = Field(default_factory=Webhook)
 
@@ -239,10 +242,10 @@ class Config(BaseSettings):
 
     sources: list[Source] = Field(default_factory=list)
 
-    @field_validator("mode", "log_level", mode="before")
+    @field_validator("mode", "log_level", "sort_mode", mode="before")
     @classmethod
     def _normalize_case(cls, v: object) -> object:
-        """Accept case-insensitive mode and log_level values."""
+        """Accept case-insensitive mode, log_level and sort_mode values."""
         return v.strip().lower() if isinstance(v, str) else v
 
     @model_validator(mode="after")

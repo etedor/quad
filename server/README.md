@@ -14,7 +14,7 @@ Companion to [QuadStream](https://quadstream.tv) for Apple tvOS.
    - Diversity bonus (+25 default): First stream in new category
    - Saturation penalty: Graduated penalty for category over-representation
 5. **Select top 4**: Unique authors, sorted by adjusted priority
-6. **Preserve positions**: Existing streams keep their quad slots
+6. **Assign slots**: Sort by score (see [Slot Order](#slot-order))
 7. **Update QuadStream**: Push new quad configuration
 
 ### Stability Bonus
@@ -36,6 +36,20 @@ Prevents a single category from dominating the quad with graduated penalties:
 - 2nd stream in category: `-diversity_bonus/3` (≈8 points)
 - 3rd stream in category: `-2*diversity_bonus/3` (≈16 points)
 - 4th+ stream in category: `-diversity_bonus` (25 points)
+
+### Slot Order
+
+`sort_mode` sets the slot of each selected stream. Clients show slot 1 in the largest tile.
+
+- `score` (default): the stream with the highest score goes in slot 1, the next in slot 2, and so on. The score is the priority with all bonuses and penalties. If two scores are equal, the streams keep their current order. A new stream goes after a stream that is on the quad.
+- `stable`: each stream stays in its slot. A new stream goes in the lowest free slot.
+
+In the two modes, a locked or fixed slot keeps its stream. The sort fills only the other slots. When the sort moves a stream that is on the quad, the daemon logs `quad reordered by score`.
+
+A lock is hard or soft:
+
+- A hard lock keeps the stream in its slot until the stream goes offline or you unpin the slot. A place makes a hard lock.
+- A soft lock keeps the stream in its slot against the other streams on the quad. A new stream with a higher score can replace it. A swap makes a soft lock on the two slots.
 
 ## Getting Started
 

@@ -195,7 +195,12 @@ def write_config(
     **extra: Any,
 ) -> None:
     """Write a config file (JSON is YAML) with all channels in one group."""
-    data: dict[str, Any] = {"mode": mode, "priorities": {100: [{"urls": list(channels)}]}}
+    # stable slots: most tests follow a channel by its slot; TestSortByScore covers score
+    data: dict[str, Any] = {
+        "mode": mode,
+        "priorities": {100: [{"urls": list(channels)}]},
+        "sort_mode": "stable",
+    }
     if mode != "local":
         data["credentials"] = {"username": "user", "secret": secret}
     data.update(extra)
@@ -616,7 +621,10 @@ ACTIONS: dict[str, tuple[Any, Any, dict[str, Any], list[str]]] = {
     "swap": (
         None,
         lambda d: d.swap(0, 1),
-        {"1": {"holder": "a", "replaced": None, "soft": False, "priority": 0}},
+        {
+            "0": {"holder": "b", "replaced": None, "soft": True, "priority": 0},
+            "1": {"holder": "a", "replaced": None, "soft": True, "priority": 0},
+        },
         ["b", "a", "c", "d"],
     ),
     "unpin": (lambda d: d.place("e", 1), lambda d: d.unpin(1), {}, ["a", "b", "c", "d"]),
@@ -937,7 +945,13 @@ class TestDashboardFeed:
             moved = await events.content.readuntil(b"\n\n")
             assert json.loads(moved[len(b"data: ") :])["slots"][0]["channel"] == "b"
             events.close()
-        assert daemon.overrides.holds == {1: Hold("a"), 3: Hold("c")}
+        # each swap soft-locks both tiles
+        assert daemon.overrides.holds == {
+            0: Hold("b", soft=True),
+            1: Hold("a", soft=True),
+            2: Hold("d", soft=True),
+            3: Hold("c", soft=True),
+        }
 
 
 class TestConfigReload:
@@ -1574,6 +1588,36 @@ class TestSoftHolds:
         assert second.overrides == first.overrides
 
 
+class TestSortByScore:
+    """A config without sort_mode seats by score, end to end."""
+
+    def _write(self, path: Path, priorities: dict[int, list[str]]) -> None:
+        groups = {p: [{"urls": urls}] for p, urls in priorities.items()}
+        path.write_text(json.dumps({"mode": "local", "priorities": groups}))
+
+    async def test_the_relay_follows_the_scores(self, make_daemon, config_path):
+        self._write(config_path, {300: ["a"], 200: ["b"], 100: ["c", "d"]})
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            assert store_channels(daemon) == ["a", "b", "c", "d"]
+            self._write(config_path, {400: ["d"], 300: ["a"], 200: ["b"], 100: ["c"]})
+            await loops.refresh()
+        assert store_channels(daemon) == ["d", "a", "b", "c"]
+
+    async def test_a_swap_stays_against_the_scores(self, make_daemon, config_path):
+        self._write(config_path, {300: ["a"], 200: ["b"], 100: ["c", "d"]})
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            await daemon.swap(0, 3)
+            await settle()
+            for _ in range(3):
+                await loops.refresh()
+                assert store_channels(daemon) == ["d", "b", "c", "a"]
+        assert daemon.overrides.holds == {0: Hold("d", soft=True), 3: Hold("a", soft=True)}
+
+
 class TestCategoryPicks:
     """A category group beside the named channels; its pick competes like any channel."""
 
@@ -1705,6 +1749,11 @@ class TestSources:
             _assert_once(daemon)
             await daemon.unpin(3)
             await settle()
+            # the swap soft-locked sky's slot for the channel moved there: manual wins
+            assert store_channels(daemon)[1] == moved
+            _assert_once(daemon)
+            await daemon.unpin(1)
+            await settle()
             # the stream that had the slot goes back to rotation
             assert store_channels(daemon)[1] == "sky"
             _assert_once(daemon)
@@ -1730,6 +1779,8 @@ class TestSources:
         async with stepped(daemon) as loops:
             await loops.refresh()
             await daemon.swap(1, 3)
+            # only sky's own hold is left to end
+            await daemon.unpin(1)
             await settle()
             sky.clear()
             for _ in range(outages):
@@ -1758,7 +1809,8 @@ class TestSources:
         async with stepped(daemon) as loops:
             await loops.refresh()
             await daemon.swap(1, 3)
-            await daemon.lock(3, soft=True)
+            # the swap soft-locks both tiles; only sky's is left
+            await daemon.unpin(1)
             await settle()
             assert store_channels(daemon)[3] == "sky"
             # e outscores the soft hold: it takes the tile, and sky its own slot at once

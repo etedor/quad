@@ -25,6 +25,8 @@ def make_config(**bonuses: int) -> Config:
         credentials=Credentials(username="test", secret="test"),
         rulesets=[],
         priorities={},
+        # these tests pin down holds and swaps against stable slots
+        sort_mode="stable",
         **bonuses,
     )
 
@@ -62,8 +64,9 @@ class Scene:
 
     def compose(self) -> tuple[str, ...]:
         pool = self.pool()
+        peers = {c for c in self.state.channels if c}
         self.state = compose(pool, self.state, self.overrides, self.config)
-        self.overrides = lose(self.overrides, self.state, {s.stream.channel for s in pool})
+        self.overrides = lose(self.overrides, self.state, {s.stream.channel for s in pool}, peers)
         return self.state.channels
 
     def refresh(self) -> tuple[str, ...]:
@@ -189,31 +192,49 @@ class TestSwap:
     def test_unheld_channels_swap_slots(self, scene):
         assert scene.act(swap(scene.overrides, scene.state, 0, 3)) == ("d", "b", "c", "a")
 
-    def test_the_dragged_channel_holds_its_new_tile_hard(self, scene):
+    def test_both_channels_hold_their_new_tiles_softly(self, scene):
         scene.act(swap(scene.overrides, scene.state, 0, 3))
-        assert scene.overrides.holds == {3: Hold("a")}
-        scene.live["a"] = 1
-        scene.live["e"] = 1000
-        assert scene.refresh()[3] == "a"
-
-    def test_the_moved_aside_channel_gets_no_hold(self, scene):
-        scene.act(swap(scene.overrides, scene.state, 0, 3))
-        assert 0 not in scene.overrides.holds
+        assert scene.overrides.holds == {0: Hold("d", soft=True), 3: Hold("a", soft=True)}
 
     def test_unpin_after_a_swap_leaves_the_tile_to_selection(self, scene):
         scene.act(swap(scene.overrides, scene.state, 0, 3))
         scene.act(unpin(scene.overrides, scene.state, 3))
-        assert scene.overrides.holds == {}
+        assert scene.overrides.holds == {0: Hold("d", soft=True)}
+        assert scene.state.channels[3] == "a"
 
     def test_a_hold_moves_with_its_holder(self, scene):
         scene.drop("f", 3)
         assert scene.act(swap(scene.overrides, scene.state, 3, 0)) == ("f", "b", "c", "a")
-        assert scene.overrides.holds == {0: Hold("f", "d")}
+        # f's hard hold moves with it; a, unheld, holds its new tile softly
+        assert scene.overrides.holds == {0: Hold("f", "d"), 3: Hold("a", soft=True)}
         # put back still restores the tile the hold now sits on
         assert scene.act(unpin(scene.overrides, scene.state, 0)) == ("d", "b", "c", "a")
 
     def test_same_slot_changes_nothing(self, scene):
         assert swap(scene.overrides, scene.state, 1, 1) == (scene.overrides, scene.state)
+
+    def test_a_hard_lock_after_a_swap_makes_the_soft_hold_hard(self, scene):
+        scene.act(swap(scene.overrides, scene.state, 0, 3))
+        scene.lock(3, soft=False)
+        assert scene.overrides.holds == {0: Hold("d", soft=True), 3: Hold("a")}
+
+    def test_placing_a_shown_stream_holds_it_hard_and_the_other_not_at_all(self, scene):
+        scene.drop("a", 3)
+        assert scene.overrides.holds == {3: Hold("a")}
+
+
+class TestLose:
+    def _off_tile(self, occupant: str) -> tuple[Overrides, QuadState]:
+        holds = Overrides(holds={0: Hold("d", soft=True)})
+        return holds, QuadState(channels=(occupant, "b", "c", "a"))
+
+    def test_a_soft_hold_is_lost_to_a_newcomer(self):
+        holds, state = self._off_tile("e")
+        assert lose(holds, state, set("abcde"), peers=set("dbca")).holds == {}
+
+    def test_a_soft_hold_is_not_lost_to_a_peer(self):
+        holds, state = self._off_tile("b")
+        assert lose(holds, state, set("abcd"), peers=set("dbca")) == holds
 
 
 class TestGrace:
