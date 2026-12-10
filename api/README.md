@@ -52,9 +52,9 @@ The body is one JSON object:
 
 | Action | Body | Result |
 |---|---|---|
-| swap | `{"action": "swap", "a": 0, "b": 2}` | slots `a` and `b` change places |
-| place | `{"action": "place", "channel": "shroud", "slot": 1}` | the channel plays in the slot, and the server locks it there |
-| lock | `{"action": "lock", "slot": 1, "soft": false}` | the slot keeps its channel; `soft: false` is a hard lock |
+| swap | `{"action": "swap", "a": 0, "b": 2}` | slots `a` and `b` change places, and both get a soft lock |
+| place | `{"action": "place", "channel": "shroud", "slot": 1}` | the channel plays in the slot, with a hard lock |
+| lock | `{"action": "lock", "slot": 1, "soft": false}` | the slot keeps its channel; `soft: false` is a hard lock, `soft: true` a soft lock |
 | unpin | `{"action": "unpin", "slot": 1}` | the slot's lock ends; the slot follows the normal rules again |
 
 If the action succeeds, the status is 200 and the body is the new state. If the action is not valid, the status is 400 and the body is `{"error": "<text>"}`. Show the error text to the user.
@@ -81,7 +81,12 @@ If the action succeeds, the status is 200 and the body is the new state. If the 
 | `category` | string or null | the game or category |
 | `hold` | string or null | `hard` or `soft` when the slot is locked; null when it is not |
 
-Clients call a slot with a `hold` "locked". A swap and a place lock their slots.
+Clients call a slot with a `hold` "locked". The two strengths:
+
+- A soft lock keeps the slot's channel in place against reordering: channels already on the wall don't take its slot. A new channel with a higher score can still replace it.
+- A hard lock keeps the slot's channel until that channel goes offline or a client unpins the slot. Nothing replaces it.
+
+The server orders the slots that have no lock by score, highest first. Clients show "Lock" (a hard lock) for a slot without a hard lock, and "Unlock" (unpin) for a slot with any lock.
 
 ### Channel
 
