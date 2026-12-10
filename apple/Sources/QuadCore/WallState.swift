@@ -70,21 +70,26 @@ public struct WallState: Decodable, Equatable {
         WallModel.slots.filter { $0 != tile }.map { entry(for: $0, in: state) }
     }
 
-    /// A tile menu's lock item: Lock while the tile's slot has no hold, Unlock while it has one.
-    /// Without a state it reads Lock and has no action.
+    /// One of a tile menu's lock items. Without a state there is one, Lock, with no action.
     public struct LockItem: Equatable {
         public let title: String
         public let symbol: String
         public let action: Action?
     }
 
-    public static func lockItem(for tile: Int, in state: WallState?) -> LockItem {
+    /// A tile menu's lock items, as the contract has them: Lock (a hard lock) while the slot has
+    /// no hard lock, and Unlock while it has any lock, so a soft-locked slot shows both.
+    public static func lockItems(for tile: Int, in state: WallState?) -> [LockItem] {
         guard let s = state?.slots.first(where: { $0.slot == apiSlot(tile: tile) }) else {
-            return LockItem(title: "Lock", symbol: "lock.fill", action: nil)
+            return [LockItem(title: "Lock", symbol: "lock.fill", action: nil)]
         }
-        return s.hold == nil
-            ? LockItem(title: "Lock", symbol: "lock.fill", action: .lock(tile: tile))
-            : LockItem(title: "Unlock", symbol: "lock.open", action: .unpin(tile: tile))
+        let lock = LockItem(title: "Lock", symbol: "lock.fill", action: .lock(tile: tile))
+        let unlock = LockItem(title: "Unlock", symbol: "lock.open", action: .unpin(tile: tile))
+        return switch s.hold {
+        case nil: [lock]
+        case "hard": [unlock]
+        default: [lock, unlock]
+        }
     }
 
     /// A `POST /api/actions` request, named by tile numbers.

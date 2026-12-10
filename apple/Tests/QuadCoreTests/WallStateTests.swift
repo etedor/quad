@@ -60,13 +60,25 @@ private func fixture() throws -> WallState {
     #expect(WallState.entry(for: 1, in: nil) == .init(tile: 1, title: "Slot 1", subtitle: nil))
 }
 
-@Test func lockItemIsUnlockOnlyOnTheLockedTile() throws {
-    let s = try fixture()
-    #expect(WallState.lockItem(for: 2, in: s) == .init(title: "Unlock", symbol: "lock.open", action: .unpin(tile: 2)))
-    for tile in [1, 3, 4] {
-        #expect(WallState.lockItem(for: tile, in: s) == .init(title: "Lock", symbol: "lock.fill", action: .lock(tile: tile)))
-    }
-    #expect(WallState.lockItem(for: 1, in: nil) == .init(title: "Lock", symbol: "lock.fill", action: nil))
+@Test func lockItemsFollowTheSlotsHold() throws {
+    // the fixture with tile 4 (slot 3) soft-locked; tile 2 (slot 1) is hard-locked
+    let url = URL(filePath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appending(path: "../api/fixtures/state.json")
+    let text = try String(contentsOf: url, encoding: .utf8)
+    let held = #""reserved_for": null, "hold": null, "still": "/api/slots/3/"#
+    #expect(text.contains(held))
+    let s = try WallState.decode(Data(text.replacingOccurrences(of: held, with: #""reserved_for": null, "hold": "soft", "still": "/api/slots/3/"#).utf8))
+    let lock = { (t: Int) in WallState.LockItem(title: "Lock", symbol: "lock.fill", action: .lock(tile: t)) }
+    let unlock = { (t: Int) in WallState.LockItem(title: "Unlock", symbol: "lock.open", action: .unpin(tile: t)) }
+    // no hold: Lock alone, a hard lock
+    #expect(WallState.lockItems(for: 1, in: s) == [lock(1)])
+    #expect(WallState.lockItems(for: 3, in: s) == [lock(3)])
+    // hard: Unlock alone
+    #expect(WallState.lockItems(for: 2, in: s) == [unlock(2)])
+    // soft: Lock makes it hard, Unlock ends it
+    #expect(WallState.lockItems(for: 4, in: s) == [lock(4), unlock(4)])
+    #expect(WallState.lockItems(for: 1, in: nil) == [.init(title: "Lock", symbol: "lock.fill", action: nil)])
 }
 
 @Test func lockAndUnpinBodiesUseZeroBasedSlots() {
