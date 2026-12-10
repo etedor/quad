@@ -46,6 +46,11 @@ Prevents a single category from dominating the quad with graduated penalties:
 
 In the two modes, a locked or fixed slot keeps its stream. The sort fills only the other slots. When the sort moves a stream that is on the quad, the daemon logs `quad reordered by score`.
 
+A lock is hard or soft:
+
+- A hard lock keeps the stream in its slot until the stream goes offline or you unpin the slot. A place makes a hard lock.
+- A soft lock keeps the stream in its slot against the other streams on the quad. A new stream with a higher score can replace it. A swap makes a soft lock on the two slots.
+
 ## Getting Started
 
 **Requirements:**

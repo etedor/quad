@@ -6,6 +6,7 @@ import pytest
 import structlog.testing
 
 from quadlink.config.models import Config, Credentials
+from quadlink.overrides import lose
 from quadlink.quad import Hold, Overrides, QuadState, compose
 from quadlink.types import Metadata, PrioritizedStream, Quad, Stream
 
@@ -591,3 +592,42 @@ class TestSortByScore:
         with structlog.testing.capture_logs() as logs:
             assert compose(pool, state, Overrides(), config).channels == ("a", "b", "c", "d")
         assert not [e for e in logs if e["event"] == "quad reordered by score"]
+
+
+class TestSoftLocksByScore:
+    """Score mode: a soft lock keeps its slot against the wall; only a newcomer takes it."""
+
+    def _swapped(self) -> tuple[QuadState, Overrides]:
+        # d swapped onto slot 0 and a onto slot 3, against their scores
+        holds = Overrides(holds={0: Hold("d", soft=True), 3: Hold("a", soft=True)})
+        return _on("d", "b", "c", "a"), holds
+
+    def _pool(self, *extra: PrioritizedStream) -> list[PrioritizedStream]:
+        scores = zip("abcd", (400, 300, 200, 100), strict=True)
+        return [make_stream(c, c.upper(), p) for c, p in scores] + list(extra)
+
+    def test_a_swap_stays_against_the_scores(self):
+        state, holds = self._swapped()
+        for _ in range(4):
+            state = compose(self._pool(), state, holds, _scored())
+            assert state.channels == ("d", "b", "c", "a")
+
+    def test_a_newcomer_that_outscores_a_soft_holder_takes_its_tile(self):
+        state, holds = self._swapped()
+        state = compose(self._pool(make_stream("e", "E", 1000)), state, holds, _scored())
+        # e takes d's tile; the peers b and c keep theirs
+        assert state.channels == ("e", "b", "c", "a")
+        assert lose(holds, state, set("abcde"), peers=set("dbca")).holds == {
+            3: Hold("a", soft=True)
+        }
+
+    def test_a_newcomer_below_the_soft_holder_does_not(self):
+        state, holds = self._swapped()
+        state = compose(self._pool(make_stream("e", "D", 10)), state, holds, _scored())
+        assert state.channels == ("d", "b", "c", "a")
+
+    def test_a_hard_hold_resists_peers_and_newcomers(self):
+        state = _on("d", "b", "c", "a")
+        holds = Overrides(holds={0: Hold("d")})
+        state = compose(self._pool(make_stream("e", "E", 1000)), state, holds, _scored())
+        assert state.channels[0] == "d"

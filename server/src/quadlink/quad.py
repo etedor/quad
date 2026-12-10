@@ -182,11 +182,14 @@ def _compose(
         departed_categories,
     )
     adjusted.sort(key=lambda s: (s.priority, s.tiebreaker), reverse=True)
-    selected = _select_top(adjusted, 4 - len(pinned))
     if config.sort_mode == "score":
         held = {c: slot for c, (slot, _) in soft.items()}
-        seated = _seat_by_score(selected, state, pinned.values(), held)
+        selected, takeovers = _select_shielded(
+            adjusted, 4 - len(pinned), held, set(state.positions)
+        )
+        seated = _seat_by_score(selected, state, pinned.values(), held, takeovers)
     else:
+        selected = _select_top(adjusted, 4 - len(pinned))
         seated = _seat(selected, existing_streams, pinned.values())
 
     new = QuadState(
@@ -431,13 +434,41 @@ def _seat(
     return seats
 
 
+def _select_shielded(
+    ranked: list[PrioritizedStream],
+    count: int,
+    soft: Mapping[str, int],
+    on_screen: set[str],
+) -> tuple[list[PrioritizedStream], dict[int, PrioritizedStream]]:
+    """Select count channels, each soft holder losing its tile to a newcomer only.
+
+    ranked is the adjusted candidates, best first. The soft holders' tiles go to
+    the best of the holders and the newcomers (channels not on screen), so a
+    channel already on screen never takes one. The other tiles go to the best of
+    the rest. Also returns the tiles of the holders that lost, each with the
+    newcomer that takes it, the best newcomer on the lowest tile.
+    """
+    unique = _select_top(ranked, len(ranked))
+    holders = [s for s in unique if s.stream.channel in soft]
+    contest = [s for s in unique if s.stream.channel in soft or s.stream.channel not in on_screen]
+    shielded = contest[: min(len(holders), count)]
+    won = {s.stream.channel for s in shielded}
+    lost = sorted(soft[s.stream.channel] for s in holders if s.stream.channel not in won)
+    taking = [s for s in shielded if s.stream.channel not in soft]
+    # a holder that lost its tile competes for the others like any channel
+    rest = [s for s in unique if s.stream.channel not in won]
+    selected = shielded + rest[: count - len(shielded)]
+    return selected, dict(zip(lost, taking, strict=False))
+
+
 def _seat_by_score(
     selected: list[PrioritizedStream],
     state: QuadState,
     pinned: Iterable[PrioritizedStream],
     soft: Mapping[str, int],
+    takeovers: Mapping[int, PrioritizedStream] | None = None,
 ) -> list[PrioritizedStream | None]:
-    """Seat pinned streams and soft holders in their slots, then the rest by score.
+    """Seat pinned streams, soft holders and their takers in their slots, then the rest by score.
 
     The best score takes the lowest free slot. Equal scores keep the order they
     stand in on screen, newcomers after; never dict order, or equal scores would
@@ -447,12 +478,18 @@ def _seat_by_score(
     for stream in pinned:
         assert stream.position is not None
         seats[stream.position] = stream
+    taken = set()
+    for slot, stream in (takeovers or {}).items():
+        if seats[slot] is None:
+            seats[slot] = stream
+            taken.add(stream.stream.channel)
+    selected = [s for s in selected if s.stream.channel not in taken]
     rest = []
     for stream in selected:
         # a soft holder away from its tile loses its hold (overrides.lose)
-        slot = soft.get(stream.stream.channel)
-        if slot is not None and seats[slot] is None:
-            seats[slot] = stream
+        held_at = soft.get(stream.stream.channel)
+        if held_at is not None and seats[held_at] is None:
+            seats[held_at] = stream
         else:
             rest.append(stream)
     current = state.positions
