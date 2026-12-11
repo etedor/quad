@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
 import IOSurface
@@ -34,10 +35,10 @@ public final class GlowFeed {
     /// Reads each shown tile's bars, for the glow and the crop; the wall calls it once a second.
     /// A tile the glow draws already has its newest frame taken; the others give theirs here.
     public func readActiveAreas() {
-        for (t, _) in shown {
+        areas.readInBackground(shown.compactMap { t, _ in
             if let f = t.newFrame() { t.lastFrame = f }
-            if let f = t.lastFrame { areas.read(t.slot, frame: f) }
-        }
+            return t.lastFrame.map { (t.slot, $0) }
+        })
     }
 
     /// What gives light this frame: each tile with its picture's frame, the sides it lights, and,
@@ -68,11 +69,36 @@ public final class GlowLayers {
         washSigma: Float(GlowGeometry.washBlur * GlowGeometry.pxPerPt),
         spillSigma: Float(GlowGeometry.spillBlur * GlowGeometry.pxPerPt)
     )
+    /// How many display frames ahead the glow is made. Like the video, it's made early from the
+    /// frames due then, which the decoder already has, and shown at that display frame: shown
+    /// when the GPU finished, it landed a frame early or late whenever the GPU's time varied.
+    static let ahead = 2.0
+    /// Glow frames made and waiting for their display frame, oldest first.
+    private var made: [(due: CFTimeInterval, wall: IOSurface, own: [(slot: Int, bars: [CGRect], glow: IOSurface)])] = []
+    /// The display link's last target: a glow frame due by then is late, and shows at once.
+    private var shownUpTo = 0.0
+    /// When a lit tile last had a new frame.
+    private var lastFresh = Date.distantPast
+    /// How long the glow keeps drawing after the newest frame: an active area's move still
+    /// changes it, at the display's rate whatever the streams' rate.
+    static let settling: TimeInterval = 1
+
+    /// How far ahead of the players' clock their video reaches the screen. On tvOS and iOS it
+    /// shows early by the audio output's latency, so lips stay in sync with the sound: 80 ms over
+    /// HDMI on the Apple TVs, where by the clock alone the glow trailed the picture by that much.
+    private var videoAhead: CFTimeInterval = 0
+    private var routeWatch: NSObjectProtocol?
 
     public init(feed: GlowFeed, host: CALayer, flipped: Bool) {
         self.feed = feed
         self.host = host
         self.flipped = flipped
+        #if os(iOS) || os(tvOS)
+        videoAhead = AVAudioSession.sharedInstance().outputLatency
+        routeWatch = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.videoAhead = AVAudioSession.sharedInstance().outputLatency
+        }
+        #endif
         glowLayer.contentsGravity = .resize
         host.addSublayer(glowLayer)
     }
@@ -88,8 +114,10 @@ public final class GlowLayers {
         CATransaction.commit()
     }
 
-    /// Redraws the glow when any lit tile has a new frame; the host calls it on each display frame.
-    public func tick() {
+    /// Redraws the glow when any lit tile has a new frame, and on every display frame for a while
+    /// after; the host calls it on each display frame.
+    /// `target` is the display link's target timestamp, `period` its frame duration.
+    public func tick(target: CFTimeInterval = CACurrentMediaTime(), period: CFTimeInterval = 1.0 / 60) {
         let now = Date()
         let lit = feed.emitters(at: now)
         glowLayer.isHidden = lit.isEmpty
@@ -98,14 +126,17 @@ public final class GlowLayers {
             barLayers = [:]
         }
         guard !lit.isEmpty, let renderer else { return }
+        present(by: target, period: period)
         var fresh = false
+        let due = target + Self.ahead * period
         for (t, _, _, _) in lit {
-            if let f = t.newFrame() {
+            if let f = t.newFrame(at: due + videoAhead) {
                 t.lastFrame = f
                 fresh = true
             }
         }
-        guard fresh else { return }
+        if fresh { lastFresh = now }
+        guard fresh || now.timeIntervalSince(lastFresh) < Self.settling else { return }
         let size = feed.size
         var items: [GlowRenderer.Item] = []
         // a cropped tile's bars show its own glow, the wall's less its neighbours'
@@ -116,12 +147,27 @@ public final class GlowLayers {
             if let s = slot?.0, f != s { own[items.count] = (t.slot, GlowGeometry.bars(slot: s, picture: f)) }
             items.append(GlowRenderer.Item(frame: frame, wash: r.wash, spill: r.spill,
                                            tile: GlowGeometry.onCanvas(f, in: size), sides: sides,
-                                           active: feed.areas.current(t.slot, at: now),
+                                           active: feed.areas.current(t.slot, at: now + (due - target)),
                                            slot: slot.map { (GlowGeometry.onCanvas($0.0, in: size), $0.1) }))
         }
         renderer.render(items, size: GlowGeometry.canvas(for: size), own: Array(own.keys)) { [weak self] surface, mine in
-            self?.show(wall: surface, own: own.compactMap { i, o in mine[i].map { (o.slot, o.bars, $0) } })
+            guard let self else { return }
+            let frame = (due: due, wall: surface, own: own.compactMap { i, o in mine[i].map { (o.slot, o.bars, $0) } })
+            if due <= self.shownUpTo + period / 2 {
+                self.show(wall: frame.wall, own: frame.own)
+            } else {
+                self.made.append(frame)
+            }
         }
+    }
+
+    /// Shows the newest glow frame due at `target`, in the display link's tick for it, so it
+    /// lands with the video frames due then; older ones are dropped.
+    private func present(by target: CFTimeInterval, period: CFTimeInterval) {
+        shownUpTo = target
+        guard let i = made.lastIndex(where: { $0.due <= target + period / 2 }) else { return }
+        show(wall: made[i].wall, own: made[i].own)
+        made.removeFirst(i + 1)
     }
 
     /// Shows the wall's glow, and each cropped tile's own glow over it in its bars.

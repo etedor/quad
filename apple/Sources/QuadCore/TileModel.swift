@@ -33,9 +33,6 @@ public final class TileModel {
 
     var url: URL { ServerURL.stream(base, tile: slot) }
 
-    /// The size of the frames the glow and the bar probe read, in pixels.
-    static let glowFrame = (width: 320, height: 180)
-
     public init(slot: Int, base: URL) {
         self.slot = slot
         self.base = base
@@ -52,10 +49,10 @@ public final class TileModel {
         diag.watch(player)
     }
 
-    /// The newest frame, if one arrived since the last call.
-    public func newFrame() -> CVPixelBuffer? {
+    /// The newest frame due on screen by `hostTime`, if one arrived since the last call.
+    public func newFrame(at hostTime: CFTimeInterval = CACurrentMediaTime()) -> CVPixelBuffer? {
         guard let out = glowOut else { return nil }
-        let t = out.itemTime(forHostTime: CACurrentMediaTime())
+        let t = out.itemTime(forHostTime: hostTime)
         guard out.hasNewPixelBuffer(forItemTime: t), let frame = out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) else { return nil }
         diag.frameArrived()
         return frame
@@ -108,12 +105,11 @@ public final class TileModel {
             Self.log.notice("slot \(self.slot) new item: \(why, privacy: .public)")
         }
         let item = AVPlayerItem(url: url)
-        // small frames, scaled by VideoToolbox: the glow's canvas is 10 pt a pixel and blurred,
-        // and the bar probe reads 320 cells across, so 320 × 180 looks the same; at full size
-        // the glow's picture passes read four 1080p frames, which on an A10X took most of 10 ms
+        // the decoder's own buffers, which Metal reads in place: asking for small frames scales
+        // each one in copyPixelBuffer, on the main thread, about 3 ms a frame on an A10X; the
+        // GPU reading full frames costs more, but frames in flight absorb that
         let out = AVPlayerItemVideoOutput(pixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-            kCVPixelBufferWidthKey as String: TileModel.glowFrame.width, kCVPixelBufferHeightKey as String: TileModel.glowFrame.height,
             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
             kCVPixelBufferMetalCompatibilityKey as String: true,
         ])

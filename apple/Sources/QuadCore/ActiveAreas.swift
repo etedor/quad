@@ -16,6 +16,9 @@ public final class ActiveAreas {
     @ObservationIgnored public var snaps = false
     @ObservationIgnored private var probes: [Int: GlowProbe] = [:]
     @ObservationIgnored private var moves: [Int: (from: CGRect, start: Date)] = [:]
+    @ObservationIgnored private let measuring = DispatchQueue(label: "net.et42.quad.active-areas", qos: .utility)
+    /// A read off the main thread is running.
+    @ObservationIgnored public private(set) var reading = false
 
     public init() {}
 
@@ -25,6 +28,32 @@ public final class ActiveAreas {
         probes[slot] = probe
         // a caller's one-second timer drifts against the probe's own interval
         probe.update(frame, now: now, every: 0.9)
+        settle(slot, probe, at: now)
+    }
+
+    /// Reads the slots' frames off the main thread, and takes the areas found on it: reading
+    /// four frames took 12–33 ms on Office's A10X, costing the glow a display tick or two each
+    /// second. A read still running skips the next.
+    public func readInBackground(_ frames: [(slot: Int, frame: CVPixelBuffer)]) {
+        guard !reading, !frames.isEmpty else { return }
+        reading = true
+        measuring.async { [weak self] in
+            let found = frames.compactMap { f in GlowProbe.measure(f.frame).map { (f.slot, $0) } }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.reading = false
+                let now = Date()
+                for (slot, m) in found {
+                    let probe = self.probes[slot] ?? GlowProbe()
+                    self.probes[slot] = probe
+                    probe.update(found: m.found, aspect: m.aspect)
+                    self.settle(slot, probe, at: now)
+                }
+            }
+        }
+    }
+
+    private func settle(_ slot: Int, _ probe: GlowProbe, at now: Date) {
         let new = snaps ? probe.standard : probe.active
         guard new != rects[slot] ?? Self.whole else { return }
         moves[slot] = (current(slot, at: now), now)

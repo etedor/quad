@@ -97,7 +97,7 @@ public final class GlowRenderer {
         }
         // pictures add up, so where two tiles' pictures overlap the glow takes the mean of both
         guard let cache = c, let picture = pipe("placed", "picture", [.rgba16Float, .r16Float], adding: true),
-              let compose = pipe("full", "compose", [.bgra8Unorm]) else { return nil }
+              let compose = pipe("full", "compose", [.rgba16Float]) else { return nil }
         self.device = device
         self.queue = queue
         self.picture = picture
@@ -156,7 +156,7 @@ public final class GlowRenderer {
             owned.append((o.item, b))
         }
         func composed(_ c: Canvases, into buf: CVPixelBuffer) -> Bool {
-            guard let outTex = plane(buf, 0, .bgra8Unorm) else { return false }
+            guard let outTex = plane(buf, 0, .rgba16Float) else { return false }
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = outTex
             pass.colorAttachments[0].loadAction = .dontCare
@@ -285,11 +285,16 @@ public final class GlowRenderer {
                         washChroma: g, spillChroma: h, washChromaOut: i, spillChromaOut: j)
     }
 
+    /// A surface for a finished glow: half float, sRGB-encoded and premultiplied. In 8 bits, a dim
+    /// fade across canvas pixels 10 pt wide fell into bands tens of points wide, which Core
+    /// Animation's upscale can't smooth; from float it dithers into an 8-bit display.
+    private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!.copyPropertyList()!
+
     private func output(_ size: CGSize) -> CVPixelBuffer? {
         if pool?.size != size {
             var p: CVPixelBufferPool?
             CVPixelBufferPoolCreate(nil, nil, [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_64RGBAHalf,
                 kCVPixelBufferWidthKey as String: Int(size.width), kCVPixelBufferHeightKey as String: Int(size.height),
                 kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
                 kCVPixelBufferMetalCompatibilityKey as String: true,
@@ -300,6 +305,10 @@ public final class GlowRenderer {
         }
         var buf: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool!.pool, &buf)
+        // untagged, a float surface could be taken for linear light
+        if let b = buf, let surface = CVPixelBufferGetIOSurface(b)?.takeUnretainedValue() {
+            IOSurfaceSetValue(surface, kIOSurfaceColorSpace, Self.sRGB)
+        }
         return buf
     }
 

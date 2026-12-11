@@ -22,9 +22,19 @@ public final class GlowProbe {
     public func update(_ frame: CVPixelBuffer, now: Date = Date(), every: TimeInterval = 1) {
         if let last, now.timeIntervalSince(last) < every { return }
         last = now
-        guard let grid = LumaGrid(frame) else { return }
-        aspect = Double(CVPixelBufferGetWidth(frame)) / Double(max(1, CVPixelBufferGetHeight(frame)))
-        let found = ActiveArea.detect(grid)
+        if let m = Self.measure(frame) { update(found: m.found, aspect: m.aspect) }
+    }
+
+    /// The area `frame` shows and its aspect, before the trackers: the costly part, which any
+    /// thread may run.
+    public static func measure(_ frame: CVPixelBuffer) -> (found: CGRect, aspect: Double)? {
+        guard let grid = LumaGrid(frame) else { return nil }
+        return (ActiveArea.detect(grid), Double(CVPixelBufferGetWidth(frame)) / Double(max(1, CVPixelBufferGetHeight(frame))))
+    }
+
+    /// Takes a measured area.
+    public func update(found: CGRect, aspect: Double) {
+        self.aspect = aspect
         active = tracker.update(found)
         standard = standardTracker.update(ActiveArea.snap(found, aspect: aspect))
     }

@@ -110,7 +110,7 @@ private func emitters(_ active: [Int: CGRect]) -> [Int: (picture: CGRect, sides:
     let item = GlowRenderer.Item(frame: frame, wash: grown(2.2), spill: grown(1.3), tile: picture, sides: [.left, .right],
                                  slot: (slot, []))
     let surface: IOSurface = await withCheckedContinuation { done in
-        r.render([item], size: CGSize(width: 360, height: 300)) { done.resume(returning: $0) }
+        r.render([item], size: CGSize(width: 360, height: 300)) { done.resume(returning: eightBit($0)) }
     }
     surface.lock(options: .readOnly, seed: nil)
     defer { surface.unlock(options: .readOnly, seed: nil) }
@@ -237,4 +237,32 @@ func realBobRossFramesCropToFourByThree(_ name: String) throws {
     for i in 0..<3 { areas.read(1, frame: frame, now: Date(timeIntervalSince1970: Double(i))) }
     let r = try! #require(areas.rects[1])
     #expect(near(r, pixels(160, 0, 960, 720, in: CGSize(width: 1280, height: 720))), "\(r)")
+}
+
+@MainActor @Test func barsReadOffTheMainThreadSettleAsOnIt() async throws {
+    // the once-a-second read measures frames on a queue of its own and settles on the main thread
+    var buf: CVPixelBuffer?
+    CVPixelBufferCreate(nil, 64, 36, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, nil, &buf)
+    let frame = buf!
+    CVPixelBufferLockBaseAddress(frame, [])
+    for plane in 0..<2 {
+        let base = CVPixelBufferGetBaseAddressOfPlane(frame, plane)!.assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(frame, plane)
+        for y in 0..<CVPixelBufferGetHeightOfPlane(frame, plane) {
+            for x in 0..<stride {
+                let bar = plane == 0 && (x < 8 || x >= 56)
+                base[y * stride + x] = plane == 1 ? 128 : bar ? 16 : 120 + UInt8((x * 7 + y * 3) % 40)
+            }
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(frame, [])
+    let background = ActiveAreas(), main = ActiveAreas()
+    for i in 0..<3 {
+        background.readInBackground([(slot: 1, frame: frame)])
+        // a read still running skips the next
+        background.readInBackground([(slot: 1, frame: frame)])
+        while background.reading { try await Task.sleep(for: .milliseconds(10)) }
+        main.read(1, frame: frame, now: Date(timeIntervalSince1970: Double(i)))
+    }
+    #expect(background.rects[1] == main.rects[1], "\(String(describing: background.rects[1])) vs \(String(describing: main.rects[1]))")
 }

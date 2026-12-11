@@ -54,11 +54,11 @@ let fourByThree = CGRect(x: 0.125, y: 0, width: 0.75, height: 1)
     let canvas = GlowGeometry.canvas(for: size)
     let r = try renderer()
     let (wall, mine): (IOSurface, [Int: IOSurface]) = await withCheckedContinuation { done in
-        r.render(items, size: canvas, own: Array(bars.keys)) { done.resume(returning: ($0, $1)) }
+        r.render(items, size: canvas, own: Array(bars.keys)) { done.resume(returning: (eightBit($0), $1.mapValues(eightBit))) }
     }
     // the wall's glow as the app drew it before
     let p = try renderer()
-    let plain: IOSurface = await withCheckedContinuation { done in p.render(items, size: canvas) { done.resume(returning: $0) } }
+    let plain: IOSurface = await withCheckedContinuation { done in p.render(items, size: canvas) { done.resume(returning: eightBit($0)) } }
     return (wall, bars.compactMap { i, b in mine[i].map { ($0, b) } }, plain)
 }
 
