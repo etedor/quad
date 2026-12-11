@@ -1,35 +1,48 @@
 import AVFoundation
 import Foundation
+import Observation
 import os
 
-/// One of Quad's four slots: a player that rebuilds itself on a stall, as QuadStream does.
+/// One of Quad's four slots: a player kept playing by TileWatchdog's one rule, which replaces its
+/// item and then rebuilds it when its playback stops moving.
+@Observable
 public final class TileModel {
-    public let slot: Int
-    public let player = AVPlayer()
+    @ObservationIgnored public let slot: Int
+    /// Replaced when the watchdog rebuilds the tile; views read it in their own bodies, so they
+    /// follow.
+    public private(set) var player = AVPlayer()
     /// The server's base URL; `setBase` changes it.
-    public private(set) var base: URL
+    @ObservationIgnored public private(set) var base: URL
+    /// Whether the tile's player may keep the display awake while it plays; kept across rebuilds.
+    @ObservationIgnored public var preventsDisplaySleep = true {
+        didSet { player.preventsDisplaySleepDuringVideoPlayback = preventsDisplaySleep }
+    }
 
-    private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var watchdog = TileWatchdog()
+    // the stream's timing for the watchdog's limit, read once per server
+    @ObservationIgnored private var timing: URLSessionDataTask?
+
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
     // `log show --predicate 'subsystem == "net.et42.quad"'` reads a tile's history; notice level
     // keeps it on disk, where info would live only in memory
-    private static let log = Logger(subsystem: "net.et42.quad", category: "tile")
-    private var waiting: NSKeyValueObservation?
-    private var status: NSKeyValueObservation?
-    private var tracks: NSKeyValueObservation?
-    private var startup: Task<Void, Never>?
-    // the playback time last seen advancing, and when; for the still-video check
-    private var progress: (time: Double, at: Date) = (0, Date())
-    private var reportedStill = false
-    private var lastStillLog = Date.distantPast
-    private let diag: TileDiagnostics
-    private var audible = false
+    @ObservationIgnored private static let log = Logger(subsystem: "net.et42.quad", category: "tile")
+    @ObservationIgnored private var waiting: NSKeyValueObservation?
+    @ObservationIgnored private var status: NSKeyValueObservation?
+    @ObservationIgnored private var tracks: NSKeyValueObservation?
+    @ObservationIgnored private var startup: Task<Void, Never>?
+    @ObservationIgnored private let diag: TileDiagnostics
+    @ObservationIgnored private var audible = false
     // the relay keeps every playlist live, so a fresh item resumes at its live edge; a tile
     // starts stopped, and the wall's first layout shows the placed ones
-    private var shown = false
+    @ObservationIgnored private var shown = false
     // frames for the glow
-    private var glowOut: AVPlayerItemVideoOutput?
+    @ObservationIgnored private var glowOut: AVPlayerItemVideoOutput?
     /// The newest frame that `newFrame()` returned, kept for ticks when this tile has none.
-    public var lastFrame: CVPixelBuffer?
+    @ObservationIgnored public var lastFrame: CVPixelBuffer?
+
+    /// Whether the client wants the tile playing: shown, and not paused on purpose. The app never
+    /// pauses a shown tile, so a pause it didn't ask for counts as stopped.
+    private var wantsPlaying: Bool { shown }
 
     var url: URL { ServerURL.stream(base, tile: slot) }
 
@@ -37,16 +50,22 @@ public final class TileModel {
         self.slot = slot
         self.base = base
         diag = TileDiagnostics(slot: slot)
-        player.isMuted = true
+        configure(player)
+    }
+
+    /// Sets a new player up as the tile's: muted unless heard, the display kept awake as asked,
+    /// its state logged and diagnosed.
+    private func configure(_ p: AVPlayer) {
+        p.isMuted = !audible
         // off by default on macOS; AVFoundation holds the display awake only while it plays, so
         // a stopped or paused tile releases it
-        player.preventsDisplaySleepDuringVideoPlayback = true
-        waiting = player.observe(\.timeControlStatus) { [slot] player, _ in
+        p.preventsDisplaySleepDuringVideoPlayback = preventsDisplaySleep
+        waiting = p.observe(\.timeControlStatus) { [slot] player, _ in
             let state = ["paused", "waiting", "playing"][player.timeControlStatus.rawValue]
             let reason = player.reasonForWaitingToPlay?.rawValue ?? "-"
             Self.log.notice("slot \(slot) player \(state, privacy: .public) reason \(reason, privacy: .public)")
         }
-        diag.watch(player)
+        diag.watch(p)
     }
 
     /// The newest frame due on screen by `hostTime`, if one arrived since the last call.
@@ -92,6 +111,9 @@ public final class TileModel {
     public func setBase(_ url: URL) {
         guard url != base else { return }
         base = url
+        watchdog.limit = nil
+        timing?.cancel()
+        timing = nil
         if shown { restart("server changed") }
     }
 
@@ -124,15 +146,16 @@ public final class TileModel {
         // live edge, so only a target below that fills; the default never does, and 2 s fills
         // on about four starts in five
         item.preferredForwardBufferDuration = 1.5
+        // AVFoundation's signals that the tile stopped go to the watchdog, which acts on them
         observers = [
             NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main
-            ) { [weak self] _ in self?.restart("stalled") },
+            ) { [weak self] _ in self?.report("stalled") },
             NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main
             ) { [weak self] note in
                 let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
-                self?.restart("failed to play to end: \(error.map { "\($0.domain) \($0.code)" } ?? "no error")")
+                self?.report("failed to play to end: \(error.map { "\($0.domain) \($0.code)" } ?? "no error")")
             },
             NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemNewErrorLogEntry, object: item, queue: .main
@@ -141,15 +164,14 @@ public final class TileModel {
                 Self.log.notice("slot \(slot) error log: \(e.errorStatusCode) \(e.errorDomain, privacy: .public) \(e.errorComment ?? "", privacy: .public)")
             },
         ]
-        // a failed item (relay restarting, HTTP error) is retried after a pause
         status = item.observe(\.status) { [weak self, slot] item, _ in
             let state = ["unknown", "ready", "failed"][item.status.rawValue]
             Self.log.notice("slot \(slot) item \(state, privacy: .public) \(item.error.map { "\($0)" } ?? "", privacy: .public)")
             guard item.status == .failed else { return }
-            // a hide or a newer item in the meantime makes this retry stale
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak item] in
-                guard let self, self.shown, let item, self.player.currentItem === item else { return }
-                self.restart("failed, retrying")
+            // KVO may call from another thread; a newer item in the meantime makes it stale
+            DispatchQueue.main.async { [weak item] in
+                guard let self, let item, self.player.currentItem === item else { return }
+                self.report("item failed: \(item.error.map { "\($0.localizedDescription)" } ?? "no error")")
             }
         }
         // HLS lists its tracks only once the stream loads, and again after a discontinuity
@@ -169,28 +191,63 @@ public final class TileModel {
         player.replaceCurrentItem(with: item)
         diag.watch(item)
         player.play()
-        progress = (0, Date())
-        reportedStill = false
+        readTiming()
     }
 
-    /// Logs when a playing tile's time has stood still for `limit` seconds, again each minute it
-    /// stays still, so a freeze older than the log's retention still shows, and when it moves;
-    /// it changes nothing. Also drives the tile's diagnostics.
-    public func checkProgress(limit: TimeInterval = 10) {
-        guard shown, let item = player.currentItem else { return }
-        diag.tick()
-        let t = item.currentTime().seconds
-        if t.isFinite, t != progress.time {
-            if reportedStill { Self.log.notice("slot \(self.slot) video moving again at \(t, format: .fixed(precision: 1)) s") }
-            progress = (t, Date())
-            reportedStill = false
-        } else if Date().timeIntervalSince(progress.at) >= limit, Date().timeIntervalSince(lastStillLog) >= 60 || !reportedStill {
-            reportedStill = true
-            lastStillLog = Date()
-            let state = ["paused", "waiting", "playing"][player.timeControlStatus.rawValue]
-            Self.log.error(
-                "slot \(self.slot) video still for \(Date().timeIntervalSince(self.progress.at), format: .fixed(precision: 0)) s: player \(state, privacy: .public), reason \(self.player.reasonForWaitingToPlay?.rawValue ?? "-", privacy: .public), item \(["unknown", "ready", "failed"][item.status.rawValue], privacy: .public), buffer empty \(item.isPlaybackBufferEmpty), likely to keep up \(item.isPlaybackLikelyToKeepUp)"
-            )
+    /// Reads the stream's hold-back and target duration from its playlist once per server, for the
+    /// watchdog's limit; until then only AVFoundation's signals act.
+    private func readTiming() {
+        guard watchdog.limit == nil, timing == nil else { return }
+        let task = URLSession.shared.dataTask(with: url) { [weak self, slot] data, _, _ in
+            let t = data.flatMap { TileWatchdog.timing(playlist: String(decoding: $0, as: UTF8.self)) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.timing = nil
+                guard let t else { return }
+                let limit = TileWatchdog.limit(holdBack: t.holdBack, targetDuration: t.targetDuration)
+                Self.log.notice("slot \(slot) watchdog limit \(limit, format: .fixed(precision: 2)) s: hold-back \(t.holdBack, format: .fixed(precision: 2)) s, target duration \(t.targetDuration, format: .fixed(precision: 0)) s")
+                self.watchdog.limit = limit
+            }
+        }
+        timing = task
+        task.resume()
+    }
+
+    /// An AVFoundation signal that the tile stopped: the watchdog decides at once.
+    private func report(_ trigger: String) {
+        watchdog.report(trigger)
+        checkProgress()
+    }
+
+    /// Replaces the player itself, as QuadStream does when a new item alone doesn't recover.
+    private func rebuild() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        player.replaceCurrentItem(with: nil)
+        let p = AVPlayer()
+        configure(p)
+        player = p
+        restart("rebuilt player")
+    }
+
+    /// Checks the tile against the watchdog's rule and carries out what it decides; the wall
+    /// calls it once a second. Also drives the tile's diagnostics.
+    public func checkProgress() {
+        if shown { diag.tick() }
+        let t = player.currentItem?.currentTime().seconds
+        guard let d = watchdog.tick(now: Date(), playing: wantsPlaying, time: t) else { return }
+        let facts = "trigger \(d.trigger); frozen \(String(format: "%.1f", d.frozen)) s; round \(d.round)"
+        switch d.action {
+        case .replace:
+            Self.log.notice("slot \(self.slot) recovery: replace; \(facts, privacy: .public)")
+            restart("recovery")
+        case .rebuild:
+            Self.log.notice("slot \(self.slot) recovery: rebuild; \(facts, privacy: .public)")
+            rebuild()
+        case let .backOff(wait):
+            Self.log.notice("slot \(self.slot) recovery: back-off \(wait, format: .fixed(precision: 1)) s; \(facts, privacy: .public)")
+        case .recovered:
+            Self.log.notice("slot \(self.slot) recovered after \(d.frozen, format: .fixed(precision: 1)) s frozen; round \(d.round)")
         }
     }
 }

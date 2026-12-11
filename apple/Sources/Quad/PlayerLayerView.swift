@@ -1,5 +1,14 @@
 import AVKit
+import QuadCore
 import SwiftUI
+
+/// A tile's video, following the tile's player when the watchdog rebuilds it: the player is read
+/// in this body, so SwiftUI tracks it here.
+struct TilePlayerView: View {
+    let tile: TileModel
+
+    var body: some View { PlayerLayerView(player: tile.player) }
+}
 
 /// A tile's video in AVKit's own player view, with no controls. SwiftUI's VideoPlayer has no way
 /// to hide its playback controls on macOS.
