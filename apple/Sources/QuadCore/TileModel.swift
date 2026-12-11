@@ -21,6 +21,7 @@ public final class TileModel {
     @ObservationIgnored private var watchdog = TileWatchdog()
     // the stream's timing for the watchdog's limit, read once per server
     @ObservationIgnored private var timing: URLSessionDataTask?
+    @ObservationIgnored private var timingTried = Date.distantPast
 
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     // `log show --predicate 'subsystem == "net.et42.quad"'` reads a tile's history; notice level
@@ -195,9 +196,11 @@ public final class TileModel {
     }
 
     /// Reads the stream's hold-back and target duration from its playlist once per server, for the
-    /// watchdog's limit; until then only AVFoundation's signals act.
+    /// watchdog's limit; until it succeeds the watchdog uses its floor, and the check tries again
+    /// once per floor.
     private func readTiming() {
         guard watchdog.limit == nil, timing == nil else { return }
+        timingTried = Date()
         let task = URLSession.shared.dataTask(with: url) { [weak self, slot] data, _, _ in
             let t = data.flatMap { TileWatchdog.timing(playlist: String(decoding: $0, as: UTF8.self)) }
             DispatchQueue.main.async {
@@ -234,6 +237,7 @@ public final class TileModel {
     /// calls it once a second. Also drives the tile's diagnostics.
     public func checkProgress() {
         if shown { diag.tick() }
+        if wantsPlaying, Date().timeIntervalSince(timingTried) >= TileWatchdog.floor { readTiming() }
         let t = player.currentItem?.currentTime().seconds
         guard let d = watchdog.tick(now: Date(), playing: wantsPlaying, time: t) else { return }
         let facts = "trigger \(d.trigger); frozen \(String(format: "%.1f", d.frozen)) s; round \(d.round)"

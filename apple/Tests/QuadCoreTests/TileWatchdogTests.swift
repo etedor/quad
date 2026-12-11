@@ -103,9 +103,9 @@ private func still(_ w: inout TileWatchdog, from: Int, to: Int, time: Double = 5
     #expect(after.map(\.0) == [16] && after.first?.1 == .replace, "\(after)")
 }
 
-@Test func withoutTheStreamsTimingOnlySignalsAct() {
+@Test func withoutTheStreamsTimingASilentFreezeIsReplacedAtTheFloor() {
+    // the playlist read failed, then the loader wedged with no signal at all
     var w = TileWatchdog(jitter: { 1 })
-    #expect(still(&w, from: 0, to: 120).isEmpty)
-    w.report("item failed")
-    #expect(w.tick(now: at(121), playing: true, time: 5)?.action == .replace)
+    let acts = still(&w, from: 0, to: 30)
+    #expect(acts.map(\.0) == [9, 18, 27] && acts.map(\.1) == [.replace, .rebuild, .backOff(18)], "\(acts)")
 }

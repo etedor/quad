@@ -28,8 +28,12 @@ public struct TileWatchdog {
     public static let maxBackOff: TimeInterval = 60
 
     /// The time the tile may stand still before it counts as frozen (`limit(holdBack:targetDuration:)`);
-    /// nil until the stream's timing is known, and until then only AVFoundation's signals act.
+    /// nil until the stream's timing is known, when `floor` stands in.
     public var limit: TimeInterval?
+    /// The limit before the stream's timing is known: three target durations of the relay's 3 s,
+    /// the spec's default hold-back, so a tile whose first playlist read failed still recovers.
+    public static let floor: TimeInterval = 9
+    private var effectiveLimit: TimeInterval { limit ?? Self.floor }
     /// A factor for each back-off, so tiles frozen by the same outage don't retry in step.
     private let jitter: () -> Double
 
@@ -110,7 +114,7 @@ public struct TileWatchdog {
             waitUntil = nil
             return act(trigger: "back-off over", frozen: frozen, now: now)
         }
-        let still = limit.map { now.timeIntervalSince(max(since, actedAt ?? since)) >= $0 } ?? false
+        let still = now.timeIntervalSince(max(since, actedAt ?? since)) >= effectiveLimit
         guard still || reported != nil else { return nil }
         let trigger = reported ?? "still"
         reported = nil
@@ -127,9 +131,8 @@ public struct TileWatchdog {
             level = 2
             return Decision(action: .rebuild, trigger: trigger, frozen: frozen, round: round)
         default:
-            // twice the limit, doubling each round; without a limit, an eighth of the cap
-            let first = limit.map { 2 * $0 } ?? Self.maxBackOff / 8
-            let wait = min(Self.maxBackOff, first * pow(2, Double(round))) * jitter()
+            // twice the limit, doubling each round
+            let wait = min(Self.maxBackOff, 2 * effectiveLimit * pow(2, Double(round))) * jitter()
             round += 1
             level = 0
             waitUntil = now.addingTimeInterval(wait)
