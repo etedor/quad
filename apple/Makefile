@@ -30,13 +30,20 @@ playground:
 
 # the Apple TV app: XcodeGen writes Quad.xcodeproj from project.yml, and xcodebuild signs with
 # the team in QUAD_TEAM (automatic signing; a free Apple ID's personal team works)
-TV_APP := .build/tv/Build/Products/Release-appletvos/Quad.app
 # the Apple TVs, by UDID, which xcodebuild and devicectl find a network-paired TV by reliably:
 # TV=office (Apple TV 4K, A10X) or TV=living-room (Apple TV 4K, 3rd generation); or TV_ID=<udid>
 OFFICE_TV := 06706d2ef8375b2a528280cc2a8ab5e719e1b3ea
 LIVING_ROOM_TV := 19c319555ac3cd1fb6c5949499f468cf14bd94df
 TV ?= office
 TV_ID ?= $(if $(filter living-room,$(TV)),$(LIVING_ROOM_TV),$(OFFICE_TV))
+# a build per device: a free team's profile lists only the devices registered when it was made,
+# and an app signed for one TV fails to install on another ("This provisioning profile cannot
+# be installed on this device")
+TV_APP = .build/tv-$(TV_ID)/Build/Products/Release-appletvos/Quad.app
+
+# fails unless the app's embedded profile lists the device: $(call profile-lists,app,udid)
+profile-lists = security cms -D -i $(1)/embedded.mobileprovision | plutil -extract ProvisionedDevices json -o - - \
+	| grep -q '"$(2)"' || { echo '$(1) is not provisioned for $(2)'; exit 1; }
 
 tv-project:
 	nix run nixpkgs#xcodegen -- generate --spec project.yml
@@ -45,27 +52,29 @@ tv: tv-project
 	@test -n "$(QUAD_TEAM)" || { echo 'set QUAD_TEAM to the signing team ID'; exit 1; }
 	# the device destination lets a free team register the TV and get its 7-day profile
 	xcodebuild -project Quad.xcodeproj -scheme QuadTV -destination 'platform=tvOS,id=$(TV_ID)' \
-		-configuration Release -derivedDataPath .build/tv \
+		-configuration Release -derivedDataPath .build/tv-$(TV_ID) \
 		-allowProvisioningUpdates -allowProvisioningDeviceRegistration \
 		QUAD_TEAM=$(QUAD_TEAM) build
 
 tv-install: tv
+	$(call profile-lists,$(TV_APP),$(TV_ID))
 	xcrun devicectl device install app --device $(TV_ID) $(TV_APP)
 	xcrun devicectl device process launch --device $(TV_ID) net.et42.quad
 
 # the iOS app, signed the same way; IOS_ID is the iPhone's UDID from `xcrun devicectl list devices`
-IOS_APP := .build/ios/Build/Products/Release-iphoneos/Quad.app
+IOS_APP = .build/ios-$(IOS_ID)/Build/Products/Release-iphoneos/Quad.app
 IOS_ID ?=
 
 ios: tv-project
 	@test -n "$(QUAD_TEAM)" || { echo 'set QUAD_TEAM to the signing team ID'; exit 1; }
 	@test -n "$(IOS_ID)" || { echo 'set IOS_ID to the device UDID'; exit 1; }
 	xcodebuild -project Quad.xcodeproj -scheme QuadiOS -destination 'platform=iOS,id=$(IOS_ID)' \
-		-configuration Release -derivedDataPath .build/ios \
+		-configuration Release -derivedDataPath .build/ios-$(IOS_ID) \
 		-allowProvisioningUpdates -allowProvisioningDeviceRegistration \
 		QUAD_TEAM=$(QUAD_TEAM) build
 
 ios-install: ios
+	$(call profile-lists,$(IOS_APP),$(IOS_ID))
 	xcrun devicectl device install app --device $(IOS_ID) $(IOS_APP)
 	xcrun devicectl device process launch --device $(IOS_ID) net.et42.quad
 
