@@ -42,7 +42,7 @@ struct PhoneWall: View {
                     ForEach(model.placements.map(\.slot), id: \.self) { slot in
                         // taps pass through the video to the layer under the tiles
                         CroppedVideo(active: cropBars ? feed.areas.rects[slot] ?? ActiveAreas.whole : ActiveAreas.whole) {
-                            VideoView(player: tiles[slot - 1].player)
+                            TileVideoView(tile: tiles[slot - 1])
                         }
                             .overlay(alignment: .topLeading) {
                                 TileMenu(model: model, tile: slot, state: client.state, send: client.send)

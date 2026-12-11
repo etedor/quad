@@ -27,7 +27,7 @@ struct WallView: View {
                 ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
                     ForEach(model.placements.map(\.slot), id: \.self) { slot in
                         CroppedVideo(active: cropBars ? feed.areas.rects[slot] ?? ActiveAreas.whole : ActiveAreas.whole) {
-                            PlayerLayerView(player: tiles[slot - 1].player)
+                            TilePlayerView(tile: tiles[slot - 1])
                         }
                             .overlay(alignment: .topLeading) {
                                 TileMenu(
@@ -88,7 +88,7 @@ struct WallView: View {
             controlsVisible: controlsVisible,
             onButtonsFrame: { buttonsFrame = $0 },
             // a wall nobody can see needn't keep the display awake
-            onVisible: { on in tiles.forEach { $0.player.preventsDisplaySleepDuringVideoPlayback = on } }
+            onVisible: { on in tiles.forEach { $0.preventsDisplaySleep = on } }
         ))
         // every tile's slot and frame: a new layout can keep the same slots and the same size
         .onChange(of: model.placements.map { [Double($0.slot), $0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }, initial: true) { sync() }

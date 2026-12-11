@@ -41,7 +41,7 @@ struct TVWall: View {
                 ZoneLayout(frames: Dictionary(uniqueKeysWithValues: model.placements.map { ($0.slot, $0.frame) })) {
                     ForEach(model.placements.map(\.slot), id: \.self) { n in
                         CroppedVideo(active: cropBars ? feed.areas.rects[n] ?? ActiveAreas.whole : ActiveAreas.whole) {
-                            VideoView(player: tiles[n - 1].player)
+                            TileVideoView(tile: tiles[n - 1])
                         }
                             .overlay(alignment: .topLeading) {
                                 tileMenu(n)
@@ -111,8 +111,8 @@ struct TVWall: View {
         // tvOS pauses the players on the Home screen and resumes the app where it was, minutes
         // behind the live edge; stopping them there and starting fresh items on return keeps
         // every tile live
-        // logs a tile whose video stands still without a stall notice, as the Mac does; in the
-        // background the tiles aren't shown, and checkProgress does nothing for them
+        // the watchdog's check, as on the Mac; in the background the tiles aren't shown, so the
+        // client doesn't want them playing and the watchdog leaves them alone
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             tiles.forEach { $0.checkProgress() }
             feed.readActiveAreas()
