@@ -354,7 +354,7 @@ class TestSave:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.setenv("QL_DIVERSITY_BONUS", "77")
-        monkeypatch.setenv("QL_PROXY_PLAYLIST", "https://env.example")
+        monkeypatch.setenv("QL_PROXY_PLAYLIST", '["https://env.example"]')
         await self._save(client, webui, "priorities:\n  100:\n    - urls: [alice]\n")
         data = _load(config_file)
         assert set(data) == {"priorities", "credentials"}
@@ -365,7 +365,7 @@ class TestSave:
         webui: WebUI,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setenv("QL_PROXY_PLAYLIST", "https://env.example")
+        monkeypatch.setenv("QL_PROXY_PLAYLIST", '["https://env.example"]')
         body = await (await client.get("/api/config", headers=_auth(webui))).json()
         assert "env.example" not in body["yaml"]
         assert "credentials" not in body["yaml"]

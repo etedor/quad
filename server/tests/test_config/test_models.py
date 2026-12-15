@@ -210,7 +210,7 @@ def test_config_full():
         "diversity_bonus": 30,
         "stability_bonus": 40,
         "webhook": {"enabled": True, "url": "https://example.com"},
-        "proxy_playlist": "https://custom-proxy.com",
+        "proxy_playlist": ["https://custom-proxy.com"],
         "low_latency": False,
     }
     config = Config(**config_data)
@@ -224,7 +224,7 @@ def test_config_full():
     assert config.stability_bonus == 40
     assert config.webhook.enabled is True
     assert config.webhook.url == "https://example.com"
-    assert config.proxy_playlist == "https://custom-proxy.com"
+    assert config.proxy_playlist == ["https://custom-proxy.com"]
     assert config.low_latency is False
 
 
@@ -369,3 +369,11 @@ class TestCategoryGroups:
     def test_category_options_have_ranges(self, option):
         with pytest.raises(ValidationError):
             StreamGroup(categories=["Marathon"], **option)
+
+
+def test_the_default_proxies_are_the_v2_proxies_in_order():
+    config = Config(mode="local", priorities={})
+    assert config.proxy_playlist == [
+        "httpproxy://chromium.api.cdn-perfprod.com:2023",
+        "httpproxy://firefox.api.cdn-perfprod.com:2023",
+    ]

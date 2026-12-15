@@ -72,7 +72,7 @@ class StreamlinkFetcher:
 
     def __init__(
         self,
-        proxy_playlist: str = "https://eu.luminous.dev",
+        proxy_playlist: list[str] | None = None,
         low_latency: bool = True,
         max_workers: int = 3,
         timeout: float | None = None,
@@ -81,12 +81,13 @@ class StreamlinkFetcher:
         Initialize Streamlink fetcher.
 
         Args:
-            proxy_playlist: Twitch playlist proxy URL
+            proxy_playlist: Twitch playlist proxies, tried in order; None or empty
+                looks up from Twitch
             low_latency: Enable low-latency mode
             max_workers: Maximum thread pool workers for blocking Streamlink calls
             timeout: Seconds before a lookup is abandoned as unresolved (None waits forever)
         """
-        self.proxy_playlist = proxy_playlist
+        self.proxy_playlist = list(proxy_playlist or [])
         self.low_latency = low_latency
         self.timeout = timeout
         # channel URLs whose last lookup outlived the timeout; they get a longer one
@@ -143,8 +144,14 @@ class StreamlinkFetcher:
             session = Streamlink()
 
             # load ttvlol plugin (overrides built-in Twitch plugin)
-            if PLUGINS_DIR.is_dir():
-                session.plugins.load_path(PLUGINS_DIR)
+            loaded = PLUGINS_DIR.is_dir() and session.plugins.load_path(PLUGINS_DIR)
+            # the built-in plugin ignores the proxy options: its lookups would get
+            # Twitch's own, ad-serving token. a ttvlol rebased on a newer streamlink
+            # fails to import, and streamlink only logs that
+            if self.proxy_playlist and not loaded:
+                raise LookupFailed(
+                    "the streamlink-ttvlol plugin did not load, so no proxy can be used"
+                )
 
             self._thread_local.session = session
 
@@ -174,7 +181,7 @@ class StreamlinkFetcher:
             opts.set("low-latency", self.low_latency)
             opts.set("supported-codecs", ["h264"])
             if self.proxy_playlist:
-                opts.set("proxy-playlist", [self.proxy_playlist])
+                opts.set("proxy-playlist", self.proxy_playlist)
                 opts.set("proxy-playlist-fallback", False)
 
             # Any: streamlink's Plugin.streams() carries no annotations, and the

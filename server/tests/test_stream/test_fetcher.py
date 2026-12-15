@@ -2,7 +2,7 @@
 
 import asyncio
 import threading
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from streamlink.exceptions import NoPluginError, PluginError, StreamlinkError
@@ -23,19 +23,20 @@ class TestStreamlinkFetcherInit:
         """Should initialize with default values."""
         fetcher = StreamlinkFetcher()
 
-        assert fetcher.proxy_playlist == "https://eu.luminous.dev"
+        # the config holds the default proxies; a bare fetcher looks up from Twitch
+        assert fetcher.proxy_playlist == []
         assert fetcher.low_latency is True
         assert fetcher.executor is not None
 
     def test_custom_initialization(self):
         """Should accept custom values."""
         fetcher = StreamlinkFetcher(
-            proxy_playlist="https://custom.proxy",
+            proxy_playlist=["https://custom.proxy"],
             low_latency=False,
             max_workers=5,
         )
 
-        assert fetcher.proxy_playlist == "https://custom.proxy"
+        assert fetcher.proxy_playlist == ["https://custom.proxy"]
         assert fetcher.low_latency is False
 
 
@@ -393,7 +394,8 @@ class TestFetchStreamInfoSync:
 
     def test_proxy_playlist_options(self):
         """Should set proxy playlist options when configured."""
-        fetcher = StreamlinkFetcher(proxy_playlist="https://proxy.example.com")
+        proxies = ["httpproxy://a.example:2023", "httpproxy://b.example:2023"]
+        fetcher = StreamlinkFetcher(proxy_playlist=proxies)
 
         mock_session = MagicMock()
         mock_plugin_class = MagicMock()
@@ -416,13 +418,14 @@ class TestFetchStreamInfoSync:
                 MockOptions.return_value = mock_opts
                 fetcher._fetch_stream_info_sync("https://twitch.tv/test")
 
-                # verify proxy options were set
-                calls = [str(c) for c in mock_opts.set.call_args_list]
-                assert any("proxy-playlist" in str(c) for c in calls)
+                # every proxy, in order, and no fallback to Twitch's own (ad-serving) token
+                calls = mock_opts.set.call_args_list
+                assert call("proxy-playlist", proxies) in calls
+                assert call("proxy-playlist-fallback", False) in calls
 
     def test_no_proxy_playlist_options(self):
         """Should not set proxy options when proxy_playlist is empty."""
-        fetcher = StreamlinkFetcher(proxy_playlist="")
+        fetcher = StreamlinkFetcher(proxy_playlist=[])
 
         mock_session = MagicMock()
         mock_plugin_class = MagicMock()
@@ -806,3 +809,19 @@ def test_channel_login_maps_every_spelling_to_one_key(given):
 def test_channel_login_keys_other_pages_by_url(given, expected):
     """Pages that are not a live channel keep distinct keys."""
     assert channel_login(given) == expected
+
+
+class TestPluginGuard:
+    """Without the ttvlol plugin, proxies cannot apply: no lookup may go to Twitch directly."""
+
+    def test_proxies_without_the_plugin_fail_the_lookup(self, tmp_path):
+        fetcher = StreamlinkFetcher(proxy_playlist=["httpproxy://a.example:2023"])
+        # a directory with no plugin in it: load_path finds nothing to load
+        with patch("quadlink.stream.fetcher.PLUGINS_DIR", tmp_path):
+            with pytest.raises(LookupFailed, match="did not load"):
+                fetcher._fetch_stream_info_sync("https://twitch.tv/test")
+
+    def test_no_proxies_need_no_plugin(self, tmp_path):
+        fetcher = StreamlinkFetcher(proxy_playlist=[])
+        with patch("quadlink.stream.fetcher.PLUGINS_DIR", tmp_path):
+            assert fetcher._get_session() is not None

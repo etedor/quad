@@ -132,7 +132,7 @@
               echo "Fetching streamlink-ttvlol plugin..."
               mkdir -p "$PLUGIN_DIR"
               ${pkgs.curl}/bin/curl -fsSL -o "$PLUGIN_FILE" \
-                https://raw.githubusercontent.com/2bc4/streamlink-ttvlol/8a2ebd30dbcbd3caff3f171a1a8c84bc50bc8bd5/twitch.py
+                https://raw.githubusercontent.com/2bc4/streamlink-ttvlol/b219e2ae55048186f7191bfd1ea56df162782ed4/twitch.py
             fi
 
             echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -140,7 +140,7 @@
             echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
             echo "Python: $(python --version)"
             echo "Streamlink: $(python -c 'import streamlink; print(streamlink.__version__)' 2>/dev/null || echo 'not found')"
-            echo "Twitch Plugin: streamlink-ttvlol (8a2ebd30)"
+            echo "Twitch Plugin: streamlink-ttvlol (b219e2ae)"
             echo ""
             echo "Available commands:"
             echo "  python -m quadlink         Run the daemon"
