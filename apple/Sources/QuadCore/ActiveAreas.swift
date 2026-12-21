@@ -55,18 +55,44 @@ public final class ActiveAreas {
         guard !fresh.isEmpty else { return }
         reading = true
         measuring.async { [weak self] in
-            let found = fresh.compactMap { f in GlowProbe.measure(f.frame).map { (f.slot, $0) } }
+            let found = fresh.compactMap { f in GlowProbe.measure(f.frame).map { (f.slot, $0, Self.describe(f.frame)) } }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.reading = false
-                for (slot, m) in found {
+                for (slot, m, frame) in found {
                     let probe = self.probes[slot] ?? GlowProbe()
                     self.probes[slot] = probe
                     probe.update(found: m.found, aspect: m.aspect)
+                    let before = self.rects[slot] ?? Self.whole
                     self.settle(slot, probe, at: now)
+                    if let after = self.rects[slot], after != before, after != Self.whole {
+                        Self.log.notice("slot \(slot) bars cropped to \(Self.describe(after), privacy: .public), found \(Self.describe(m.found), privacy: .public); \(frame, privacy: .public)")
+                    }
                 }
             }
         }
+    }
+
+    /// A frame's facts for the crop log: its size and format, its luma plane's geometry, and the
+    /// probe grid's top and bottom four rows, mean and spread.
+    static func describe(_ f: CVPixelBuffer) -> String {
+        let format = CVPixelBufferGetPixelFormatType(f)
+        let fourCC = String(bytes: [24, 16, 8, 0].map { UInt8((format >> $0) & 0xff) }, encoding: .ascii) ?? "?"
+        var text = "buffer \(CVPixelBufferGetWidth(f))×\(CVPixelBufferGetHeight(f)) \(fourCC), plane 0 \(CVPixelBufferGetWidthOfPlane(f, 0))×\(CVPixelBufferGetHeightOfPlane(f, 0)) at \(CVPixelBufferGetBytesPerRowOfPlane(f, 0)) bytes a row"
+        if let g = LumaGrid(f) {
+            func row(_ y: Int) -> String {
+                let cells = (0..<g.width).map { g[x: $0, y: y] }
+                let mean = cells.reduce(0, +) / Float(cells.count)
+                let sd = (cells.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(cells.count)).squareRoot()
+                return String(format: "%.3f±%.3f", mean, sd)
+            }
+            text += "; grid rows top \((0..<4).map(row).joined(separator: " ")), bottom \((1...4).map { row(g.height - $0) }.joined(separator: " "))"
+        }
+        return text
+    }
+
+    static func describe(_ r: CGRect) -> String {
+        String(format: "x %.3f y %.3f w %.3f h %.3f", r.minX, r.minY, r.width, r.height)
     }
 
     /// Gives the whole frame back to each slot whose area no new frame has confirmed for

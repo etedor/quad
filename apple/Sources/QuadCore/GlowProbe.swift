@@ -52,10 +52,24 @@ public struct LumaGrid {
         self.values = values
     }
 
-    /// Samples the luma plane of a video-range 4:2:0 frame; each cell averages four points.
+    /// Samples the luma plane of an 8- or 10-bit, video- or full-range 4:2:0 frame, within its clean
+    /// aperture; each cell averages four points.
     public init?(_ frame: CVPixelBuffer, width: Int = 320) {
-        guard CVPixelBufferGetPlaneCount(frame) == 2 else { return nil }
-        let w = CVPixelBufferGetWidthOfPlane(frame, 0), h = CVPixelBufferGetHeightOfPlane(frame, 0)
+        // 8- or 10-bit 4:2:0, video or full range: a 10-bit sample's high byte is its top 8 bits
+        let format = CVPixelBufferGetPixelFormatType(frame)
+        let bytes: Int, full: Bool
+        switch format {
+        case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange: (bytes, full) = (1, false)
+        case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange: (bytes, full) = (1, true)
+        case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange: (bytes, full) = (2, false)
+        case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange: (bytes, full) = (2, true)
+        default: return nil
+        }
+        // the picture alone: a decoder's buffer can hold padding rows past its clean aperture
+        let clean = CVImageBufferGetCleanRect(frame).integral
+        let planeW = CVPixelBufferGetWidthOfPlane(frame, 0), planeH = CVPixelBufferGetHeightOfPlane(frame, 0)
+        let x0 = max(0, Int(clean.minX)), y0 = max(0, Int(clean.minY))
+        let w = min(planeW - x0, Int(clean.width) > 0 ? Int(clean.width) : planeW), h = min(planeH - y0, Int(clean.height) > 0 ? Int(clean.height) : planeH)
         let width = min(width, w)
         guard width >= 2, h >= 2 else { return nil }
         let rows = max(2, Int((Double(width) * Double(h) / Double(w)).rounded()))
@@ -68,11 +82,13 @@ public struct LumaGrid {
             for c in 0..<width {
                 var sum = 0
                 for (fx, fy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
-                    let x = min(w - 1, Int((Double(c) + fx) * Double(w) / Double(width)))
-                    let y = min(h - 1, Int((Double(r) + fy) * Double(h) / Double(rows)))
-                    sum += Int(base[y * stride + x])
+                    let x = x0 + min(w - 1, Int((Double(c) + fx) * Double(w) / Double(width)))
+                    let y = y0 + min(h - 1, Int((Double(r) + fy) * Double(h) / Double(rows)))
+                    // little-endian: a 10-bit sample's high byte comes second
+                    sum += Int(base[y * stride + x * bytes + bytes - 1])
                 }
-                values[r * width + c] = max(0, min(1, (Float(sum) / 4 - 16) / 219))
+                let mean = Float(sum) / 4
+                values[r * width + c] = max(0, min(1, full ? mean / 255 : (mean - 16) / 219))
             }
         }
         self.init(width: width, height: rows, values: values)
