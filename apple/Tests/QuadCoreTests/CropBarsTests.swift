@@ -239,8 +239,8 @@ func realBobRossFramesCropToFourByThree(_ name: String) throws {
     #expect(near(r, pixels(160, 0, 960, 720, in: CGSize(width: 1280, height: 720))), "\(r)")
 }
 
-@MainActor @Test func barsReadOffTheMainThreadSettleAsOnIt() async throws {
-    // the once-a-second read measures frames on a queue of its own and settles on the main thread
+/// A 64×36 frame of textured picture between black columns 8 wide: a pillarbox.
+private func pillarboxedFrame() -> CVPixelBuffer {
     var buf: CVPixelBuffer?
     CVPixelBufferCreate(nil, 64, 36, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, nil, &buf)
     let frame = buf!
@@ -256,13 +256,57 @@ func realBobRossFramesCropToFourByThree(_ name: String) throws {
         }
     }
     CVPixelBufferUnlockBaseAddress(frame, [])
+    return frame
+}
+
+/// Reads the frame in the background as the wall does, once a simulated second, and waits for it.
+@MainActor private func readAndWait(_ areas: ActiveAreas, _ frames: [(slot: Int, frame: CVPixelBuffer, count: Int)], at s: Double) async throws {
+    areas.readInBackground(frames, now: Date(timeIntervalSince1970: s))
+    while areas.reading { try await Task.sleep(for: .milliseconds(10)) }
+}
+
+@MainActor @Test func barsReadOffTheMainThreadSettleAsOnIt() async throws {
+    // the once-a-second read measures frames on a queue of its own and settles on the main thread
+    let frame = pillarboxedFrame()
     let background = ActiveAreas(), main = ActiveAreas()
     for i in 0..<3 {
-        background.readInBackground([(slot: 1, frame: frame)])
+        background.readInBackground([(slot: 1, frame: frame, count: i + 1)], now: Date(timeIntervalSince1970: Double(i)))
         // a read still running skips the next
-        background.readInBackground([(slot: 1, frame: frame)])
+        background.readInBackground([(slot: 1, frame: frame, count: i + 1)], now: Date(timeIntervalSince1970: Double(i)))
         while background.reading { try await Task.sleep(for: .milliseconds(10)) }
         main.read(1, frame: frame, now: Date(timeIntervalSince1970: Double(i)))
     }
     #expect(background.rects[1] == main.rects[1], "\(String(describing: background.rects[1])) vs \(String(describing: main.rects[1]))")
+}
+
+@MainActor @Test func aCropNeedsFreshFramesToStay() async throws {
+    // the tile's video output stops handing over frames, and the last one it gave had bars: read
+    // again and again, it must not hold the crop
+    let frame = pillarboxedFrame(), areas = ActiveAreas()
+    areas.snaps = true
+    for i in 0..<3 { try await readAndWait(areas, [(1, frame, i + 1)], at: Double(i)) }
+    let cropped = try #require(areas.rects[1])
+    #expect(cropped.minX > 0.05, "fresh frames with bars crop: \(cropped)")
+    for s in 3..<6 { try await readAndWait(areas, [(1, frame, 3)], at: Double(s)) }
+    #expect(areas.rects[1] == cropped, "still cropped within the window")
+    for s in 6..<10 { try await readAndWait(areas, [(1, frame, 3)], at: Double(s)) }
+    #expect((areas.rects[1] ?? ActiveAreas.whole) == ActiveAreas.whole, "the same frame read on: \(String(describing: areas.rects[1]))")
+}
+
+@MainActor @Test func freshFramesWithBarsKeepTheCrop() async throws {
+    let frame = pillarboxedFrame(), areas = ActiveAreas()
+    areas.snaps = true
+    for i in 0..<12 { try await readAndWait(areas, [(1, frame, i + 1)], at: Double(i)) }
+    #expect((areas.rects[1]?.minX ?? 0) > 0.05, "\(String(describing: areas.rects[1]))")
+}
+
+@MainActor @Test func aSlotLeftOutOfTheReadsLosesItsCrop() async throws {
+    // a tile with no frame at all drops out of the reads; its crop lapses as a stale one does
+    let frame = pillarboxedFrame(), other = pillarboxedFrame(), areas = ActiveAreas()
+    areas.snaps = true
+    for i in 0..<3 { try await readAndWait(areas, [(1, frame, i + 1), (2, other, i + 1)], at: Double(i)) }
+    #expect((areas.rects[1]?.minX ?? 0) > 0.05)
+    for s in 3..<10 { try await readAndWait(areas, [(2, other, s + 1)], at: Double(s)) }
+    #expect((areas.rects[1] ?? ActiveAreas.whole) == ActiveAreas.whole, "\(String(describing: areas.rects[1]))")
+    #expect((areas.rects[2]?.minX ?? 0) > 0.05, "the slot still read keeps its crop")
 }

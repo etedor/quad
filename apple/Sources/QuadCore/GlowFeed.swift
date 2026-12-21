@@ -37,7 +37,7 @@ public final class GlowFeed {
     public func readActiveAreas() {
         areas.readInBackground(shown.compactMap { t, _ in
             if let f = t.newFrame() { t.lastFrame = f }
-            return t.lastFrame.map { (t.slot, $0) }
+            return t.lastFrame.map { (t.slot, $0, t.framesTaken) }
         })
     }
 

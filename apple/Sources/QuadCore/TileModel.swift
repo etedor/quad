@@ -40,6 +40,9 @@ public final class TileModel {
     @ObservationIgnored private var glowOut: AVPlayerItemVideoOutput?
     /// The newest frame that `newFrame()` returned, kept for ticks when this tile has none.
     @ObservationIgnored public var lastFrame: CVPixelBuffer?
+    /// How many frames the video output has handed over: a frame read again without it moving is
+    /// no new evidence of what the picture shows.
+    @ObservationIgnored public private(set) var framesTaken = 0
 
     /// Whether the client wants the tile playing: shown, and not paused on purpose. The app never
     /// pauses a shown tile, so a pause it didn't ask for counts as stopped.
@@ -75,6 +78,7 @@ public final class TileModel {
         let t = out.itemTime(forHostTime: hostTime)
         guard out.hasNewPixelBuffer(forItemTime: t), let frame = out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) else { return nil }
         diag.frameArrived()
+        framesTaken += 1
         return frame
     }
 
