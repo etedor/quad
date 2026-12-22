@@ -6,6 +6,7 @@ import shutil
 import signal
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -20,7 +21,7 @@ from quadlink.explore import Directory, GQLDirectory
 from quadlink.health import HealthServer
 from quadlink.logconfig import apply_config_level
 from quadlink.overrides import OverrideError
-from quadlink.quad import Overrides, QuadState, compose
+from quadlink.quad import Hold, Overrides, QuadState, compose
 from quadlink.quadstream import QuadStreamClient
 from quadlink.relay.segments import SegmentProxy
 from quadlink.relay.server import SlotRelay
@@ -36,6 +37,12 @@ logger = structlog.get_logger()
 # seconds one segment fetch may take in all; httpx's timeout bounds each read only,
 # so a trickling origin could hold the slot's worker, and every tile behind it, for longer
 SEGMENT_FETCH_WAIT = 8.0
+# refreshes a channel whose source died stays out of the pool: Twitch reports an
+# ended stream as live for about a minute, and the next refresh would bring it back
+DEAD_QUARANTINE = 2
+# seconds a successor's lookup may be old before a promotion looks it up again;
+# refreshes renew every lookup well within it, unless they are failing
+SUCCESSOR_STALE = 120.0
 
 
 class Daemon:
@@ -137,6 +144,11 @@ class Daemon:
         self._stats_client = httpx.AsyncClient()
         self.viewers = ViewerCounts(GQLStats(self._stats_client))
         self.directory: Directory = GQLDirectory(self._stats_client)
+        # channel -> refreshes it stays out of the pool after its source died
+        self._quarantine: dict[str, int] = {}
+        # slot -> (channel, why, seconds stalled) of a dead source awaiting its successor
+        self._dying: dict[int, tuple[str, str, float]] = {}
+        self.slot_relay.on_dead = self._source_dead
         # runs beside the lookups, never awaited by a refresh: the quad does not wait on it
         self._viewers_task: asyncio.Task[None] | None = None
 
@@ -330,6 +342,9 @@ class Daemon:
         }
         if serve_local:
             candidates += self._still_playing(candidates)
+        if self._quarantine:
+            candidates = [c for c in candidates if c.stream.channel not in self._quarantine]
+            self._quarantine = {c: n - 1 for c, n in self._quarantine.items() if n > 1}
         self._refreshed_at = self.slot_relay.clock()
 
         if not candidates:
@@ -368,6 +383,89 @@ class Daemon:
         self._notify()
         return self.interval
 
+    def _source_dead(self, slot: int, channel: str, why: str, stalled: float) -> None:
+        """An LL slot's source died: put the best successor on its tile at once."""
+        if self.quad_state.channels[slot] != channel:
+            return
+        self._dying[slot] = (channel, why, stalled)
+        self._quarantine[channel] = DEAD_QUARANTINE
+        self._pool = [c for c in self._pool if c.stream.channel != channel]
+        self.request_recompose()
+
+    def _promotion_holds(
+        self, dying: dict[int, tuple[str, str, float]], pool: list[PrioritizedStream]
+    ) -> Overrides:
+        """The overrides, plus a hold on every other live tile for this composition only.
+
+        A dead source's successor takes its tile alone: nothing else moves until the
+        next refresh. A lock on the dead tile stays and is honoured as for any
+        absent holder; the successor plays meanwhile.
+        """
+        if not dying:
+            return self.overrides
+        live = {c.stream.channel for c in pool}
+        holds = dict(self.overrides.holds)
+        held = {h.holder for h in holds.values()} | self.overrides.replaced
+        for slot, channel in enumerate(self.quad_state.channels):
+            if slot not in dying and slot not in holds and channel in live and channel not in held:
+                holds[slot] = Hold(channel)
+        return replace(self.overrides, holds=holds)
+
+    async def _fresh_successors(
+        self,
+        pool: list[PrioritizedStream],
+        dying: dict[int, tuple[str, str, float]],
+        config: Config,
+    ) -> list[PrioritizedStream]:
+        """The pool, with the successors looked up again if the last refresh is stale."""
+        if self.statuses_at is not None and time.time() - self.statuses_at <= SUCCESSOR_STALE:
+            return pool
+        assert self.processor is not None
+        on_screen = {c for c in self.quad_state.channels if c}
+        trial = compose(pool, self.quad_state, self._promotion_holds(dying, pool), config)
+        for slot in dying:
+            successor = trial.channels[slot]
+            if not successor or successor in on_screen:
+                continue
+            try:
+                stream = await self.processor.look_up(successor)
+            except Exception as e:
+                logger.warning("successor lookup failed", channel=successor, error=str(e))
+                stream = None
+            if stream is None:
+                pool = [c for c in pool if c.stream.channel != successor]
+            else:
+                pool = [
+                    replace(c, stream=stream) if c.stream.channel == successor else c for c in pool
+                ]
+        return pool
+
+    def _log_promotion(
+        self,
+        slot: int,
+        channel: str,
+        why: str,
+        stalled: float,
+        state: QuadState,
+        pool: list[PrioritizedStream],
+        on_screen: set[str],
+    ) -> None:
+        promoted = state.channels[slot] or None
+        # the pool is best first: rank among the channels that were off the wall
+        waiting = [c.stream.channel for c in pool if c.stream.channel not in on_screen]
+        rank = waiting.index(promoted) + 1 if promoted in waiting else None
+        age = None if self.statuses_at is None else round(time.time() - self.statuses_at, 1)
+        logger.info(
+            "slot source dead, successor promoted",
+            slot=slot,
+            channel=channel,
+            why=why,
+            after=round(stalled, 1),
+            promoted=promoted,
+            successor_rank=rank,
+            lookup_age=age,
+        )
+
     def _start_viewer_counts(self, config: Config) -> None:
         # FETCH_WAIT ends every fetch well within an interval; a fetch still running
         # then has its result arrive late rather than twice
@@ -396,7 +494,14 @@ class Daemon:
             return
 
         peers = {c for c in self.quad_state.channels if c}
-        self.quad_state = state = compose(pool, self.quad_state, self.overrides, config)
+        dying, self._dying = self._dying, {}
+        if dying:
+            pool = self._pool = await self._fresh_successors(pool, dying, config)
+        self.quad_state = state = compose(
+            pool, self.quad_state, self._promotion_holds(dying, pool), config
+        )
+        for slot, (channel, why, stalled) in dying.items():
+            self._log_promotion(slot, channel, why, stalled, state, pool, peers)
         overrides = actions.lose(self.overrides, state, {c.stream.channel for c in pool}, peers)
         if overrides != self.overrides:
             lost = sorted(self.overrides.pins.keys() - overrides.pins.keys())

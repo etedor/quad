@@ -488,7 +488,14 @@ class _Slot:
         self.seen = time.monotonic()
         self.tasks: list[asyncio.Task[None]] = []
         self._failing = False
+        # loop time the source fetches started failing
+        self._failing_since = 0.0
         self._init: tuple[str, bytes] | None = None
+        # dead-source report: the channel reported, when, and when its splice began
+        self._dead_reported: str | None = None
+        self._dead_at: float | None = None
+        self._splice_at = 0.0
+        self._endlist = False
         # loop time of the last "nothing released" report
         self._empty_logged = -math.inf
         # source URIs (without query) queued lately, newest last; see _take
@@ -587,6 +594,7 @@ class _Slot:
             except Exception as e:
                 if not self._failing:
                     self._failing = True
+                    self._failing_since = asyncio.get_running_loop().time()
                     logger.warning("relay ll source failed", slot=self.slot, error=repr(e))
             try:
                 await asyncio.wait_for(self._resync.wait(), POLL)
@@ -687,11 +695,9 @@ class _Slot:
                 if queued.fetch is not None:
                     queued.fetch.cancel()
             self.queue.clear()
+        self._endlist = identity == self.played and "#EXT-X-ENDLIST" in text
         if not new:
             return
-        # the plain relay polls a slot only while a plain player asks, and the TV plays
-        # LL, so the daemon's proof of live video comes from here
-        self.ll.relay.note_arrival(self.slot, identity)
         if self._start_pending:
             self._start_pending = False
             start = new[start_back(new, prefetch, self.cushion_target)]
@@ -950,6 +956,7 @@ class _Slot:
                 cushion=round(cushion, 2),
             )
             self._splicing = True
+            self._splice_at = now
         await self._end_run(cut=cut)
         run = _Run(self.ll.ffmpeg if audio else None, identity, self._on_parts)
         try:
@@ -981,7 +988,21 @@ class _Slot:
         if run.live:
             now = asyncio.get_running_loop().time()
             self._note_arrivals(run, parts, now)
-            self._add(parts, now)
+            if self._add(parts, now):
+                # the daemon's proof of live video: parts cut, not segments listed. a
+                # source can list segments that never play (tonight's omlet)
+                self.ll.relay.note_arrival(self.slot, run.identity)
+                if run.identity == self._dead_reported:
+                    # it came back: a later death is reported again
+                    self._dead_reported = None
+                elif self._dead_at is not None:
+                    logger.info(
+                        "relay ll swap took",
+                        slot=self.slot,
+                        channel=run.identity,
+                        seconds=round(now - self._dead_at, 2),
+                    )
+                    self._dead_at = None
             self._adapt(now)
 
     def _note_arrivals(self, run: _Run, parts: list[Part], now: float) -> None:
@@ -1012,8 +1033,9 @@ class _Slot:
         self.cushion_target = round(target, 2)
         self._target_moved = now
 
-    def _add(self, parts: list[Part], now: float) -> None:
-        """Queue parts cut at loop time `now` behind the cushion."""
+    def _add(self, parts: list[Part], now: float) -> int:
+        """Queue parts cut at loop time `now` behind the cushion; return how many."""
+        added = 0
         for part in parts:
             if self.need_independent and not part.independent:
                 continue
@@ -1050,12 +1072,14 @@ class _Slot:
             if not seg.parts and not seg.wall:
                 seg.wall = time.time() + (release - now)
             seg.parts.append(_Part(part.data, part.duration, part.independent, release))
+            added += 1
             self._splicing = False
             if part.last:
                 seg.complete = True
                 self.target = max(self.target, math.ceil(seg.duration - 0.001))
             self._shed(now)
             self._shed_tail(now)
+        return added
 
     def _shed(self, now: float) -> None:
         """Drop the oldest whole unreleased segment while the cushion holds one more.
@@ -1290,7 +1314,52 @@ class _Slot:
         while True:
             await asyncio.sleep(GUARD_TICK)
             self._fill(loop.time())
+            self._check_dead(loop.time())
             self.players.sweep(loop.time())
+
+    def dead_after(self) -> float:
+        """Seconds of no new video after which the source counts as dead.
+
+        The client watchdog's limit: a player holds PART-HOLD-BACK when it starts
+        waiting, and gives up 1.5 target durations later.
+        """
+        return PART_HOLD_BACK + 1.5 * self.target
+
+    def _check_dead(self, now: float) -> None:
+        """Report the playing channel to the daemon once its source is dead."""
+        channel = self.played
+        if channel is None or channel == self._dead_reported or channel == self._ad_channel:
+            return
+        limit = self.dead_after()
+        why, stalled = None, 0.0
+        if self._endlist:
+            why = "endlist"
+        elif self._failing and now - self._failing_since > limit:
+            why, stalled = "fetch failing", now - self._failing_since
+        else:
+            last = next(
+                (s.parts[-1] for s in reversed(self.segs) if s.parts and not s.filler), None
+            )
+            if last is None:
+                return
+            since = last.release + min(last.duration, PART_TARGET)
+            if self._splicing:
+                # a new channel's first parts get the splice allowance on top
+                since = max(since, self._splice_at + SPLICE_AFTER)
+            if now - since > limit:
+                why, stalled = "stalled", now - since
+        if why is None:
+            return
+        self._dead_reported = channel
+        self._dead_at = now
+        logger.info(
+            "relay ll source dead",
+            slot=self.slot,
+            channel=channel,
+            why=why,
+            after=round(stalled, 1),
+        )
+        self.ll.relay.note_dead(self.slot, channel, why, stalled)
 
     def _fill(self, now: float) -> None:
         """Send filler once the cushion is empty and the next part FILL_AFTER past due."""

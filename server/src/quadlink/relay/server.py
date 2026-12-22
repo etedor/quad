@@ -113,6 +113,8 @@ class SlotRelay:
         # slot -> (identity, time) of the last fetch that added new segments.
         # set only while a client is polling the slot; an unwatched slot has none
         self._arrivals: dict[int, tuple[str, float]] = {}
+        # (slot, channel, why, seconds stalled): called when an LL slot's source dies
+        self.on_dead: Callable[[int, str, str, float], None] | None = None
         self._cache: dict[str, tuple[float, str]] = {}
         # slot -> URL last folded into its window, which the fMP4 init must match
         self._source_urls: dict[int, str] = {}
@@ -140,8 +142,13 @@ class SlotRelay:
         return self._time()
 
     def note_arrival(self, slot: int, identity: str) -> None:
-        """Record new segments from this channel reaching the slot now."""
+        """Record new video from this channel reaching the slot now."""
         self._arrivals[slot] = (identity, self._time())
+
+    def note_dead(self, slot: int, identity: str, why: str, stalled: float) -> None:
+        """Pass an LL slot's dead-source report to the daemon, if it listens."""
+        if self.on_dead is not None:
+            self.on_dead(slot, identity, why, stalled)
 
     def video_arrived_since(self, slot: int, identity: str, since: float) -> bool:
         """Whether new segments from this channel reached the slot after `since`.
