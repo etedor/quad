@@ -1543,6 +1543,12 @@ class LowLatency:
             self._filler_parts = parts
         return self._filler_parts
 
+    def wake(self, slot: int) -> None:
+        """Have a running slot read its source now instead of at its next poll."""
+        state = self._slots.get(slot)
+        if state is not None:
+            state._resync.set()
+
     def slot(self, n: int) -> _Slot:
         state = self._slots.get(n - 1)
         if state is None:

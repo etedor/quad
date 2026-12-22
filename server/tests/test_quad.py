@@ -631,3 +631,26 @@ class TestSoftLocksByScore:
         holds = Overrides(holds={0: Hold("d")})
         state = compose(self._pool(make_stream("e", "E", 1000)), state, holds, _scored())
         assert state.channels[0] == "d"
+
+
+class TestSuccessor:
+    def test_the_best_off_screen_candidate_scored_against_the_wall(self):
+        from quadlink.quad import successor
+
+        state = _on("a", "b", "c", "d")
+        wall = [make_stream(c, "Games", 300) for c in "abcd"]
+        # same priority: the new category's diversity bonus decides
+        pool = [*wall, make_stream("x", "Games", 200), make_stream("y", "Chess", 190)]
+        best = successor(pool, state, Overrides(), _scored())
+        assert best is not None and best.stream.channel == "y"
+
+    def test_locked_and_replaced_channels_are_no_successors(self):
+        from quadlink.quad import successor
+
+        state = _on("a", "b", "c", "")
+        pool = [make_stream(c, c.upper(), p) for c, p in (("a", 9), ("b", 9), ("c", 9))]
+        pool += [make_stream("x", "X", 500), make_stream("y", "Y", 400), make_stream("z", "Z", 1)]
+        # x waits for a tile it holds; y is the channel a hold replaced
+        holds = Overrides(holds={3: Hold("x", "y")})
+        best = successor(pool, state, holds, _scored())
+        assert best is not None and best.stream.channel == "z"

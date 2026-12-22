@@ -21,7 +21,7 @@ from quadlink.explore import Directory, GQLDirectory
 from quadlink.health import HealthServer
 from quadlink.logconfig import apply_config_level
 from quadlink.overrides import OverrideError
-from quadlink.quad import Hold, Overrides, QuadState, compose
+from quadlink.quad import Hold, Overrides, QuadState, compose, successor
 from quadlink.quadstream import QuadStreamClient
 from quadlink.relay.segments import SegmentProxy
 from quadlink.relay.server import SlotRelay
@@ -455,6 +455,7 @@ class Daemon:
         waiting = [c.stream.channel for c in pool if c.stream.channel not in on_screen]
         rank = waiting.index(promoted) + 1 if promoted in waiting else None
         age = None if self.statuses_at is None else round(time.time() - self.statuses_at, 1)
+        warm = self.slot_relay.warm_age(promoted) if promoted else None
         logger.info(
             "slot source dead, successor promoted",
             slot=slot,
@@ -464,6 +465,7 @@ class Daemon:
             promoted=promoted,
             successor_rank=rank,
             lookup_age=age,
+            warm_age=None if warm is None else round(warm, 1),
         )
 
     def _start_viewer_counts(self, config: Config) -> None:
@@ -518,7 +520,19 @@ class Daemon:
                 self._on_screen.setdefault(c.stream.channel, c)
 
         if config.mode in ("both", "local"):
-            self.slot_store.update(quad.to_list(), list(state.channels))
+            # a channel that was warm keeps the URL, and the Twitch session, it was polled at
+            urls = [
+                self.slot_relay.warm_url(channel) or url if channel else url
+                for url, channel in zip(quad.to_list(), state.channels, strict=True)
+            ]
+            self.slot_store.update(urls, list(state.channels))
+            for slot in dying:
+                self.slot_relay.low_latency.wake(slot)
+            best = successor(pool, state, self.overrides, config)
+            self.slot_relay.warm(
+                best.stream.channel if best else None,
+                (best.stream.master_url or best.stream.url) if best else None,
+            )
 
         if config.mode not in ("both", "remote"):
             return

@@ -62,6 +62,8 @@ class Twitch:
         self.fetchers: list[FakeFetcher] = []
         # channel -> display name, when it differs from the login
         self.display: dict[str, str] = {}
+        # URLs of the relay's playlist fetches
+        self.playlist_fetches: list[str] = []
 
     def go_live(self, *channels: str, category: str = "Games", title: str = "t") -> None:
         for channel in channels:
@@ -258,6 +260,11 @@ def fakes(twitch: Twitch, quadstream: QuadStream, stats: FakeStats) -> Any:
         twitch.fetchers.append(made)
         return made
 
+    async def playlist(self: Any, url: str) -> str:
+        # the relay's own playlist fetches (the warm successor among them)
+        twitch.playlist_fetches.append(url)
+        return "#EXTM3U\n#EXT-X-TARGETDURATION:2\n"
+
     # tiebreakers fall in lookup order, so equal-priority channels rank in config order
     order = itertools.count()
     tiebreakers = SimpleNamespace(random=lambda: 1 / (2 + next(order)))
@@ -266,6 +273,7 @@ def fakes(twitch: Twitch, quadstream: QuadStream, stats: FakeStats) -> Any:
         patch("quadlink.stream.processor.random", tiebreakers),
         patch("quadlink.daemon.QuadStreamClient", quadstream.client),
         patch("quadlink.daemon.provider_for", lambda config, client: stats),
+        patch("quadlink.relay.server.SlotRelay._default_fetch", playlist),
     ):
         yield
 
@@ -1773,6 +1781,52 @@ class TestDeadSource:
             daemon._source_dead(0, "someone_else", "stalled", 5.0)
             await settle()
         assert store_channels(daemon) == wall and not daemon._quarantine
+
+
+class TestWarmSuccessor:
+    """The relay keeps the top successor's playlist warm; a promotion starts from it."""
+
+    def _write(self, path: Path) -> None:
+        groups = {500: [{"urls": ["e"]}], 100: [{"urls": list(CHANNELS)}]}
+        path.write_text(json.dumps({"mode": "local", "priorities": groups}))
+
+    async def test_a_refresh_warms_the_best_channel_off_the_wall(
+        self, make_daemon, twitch, config_path
+    ):
+        self._write(config_path)
+        twitch.go_live("e")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            wall = store_channels(daemon)
+            off = [c for c in CHANNELS if c not in wall]
+            assert off and daemon.slot_relay._warm is not None
+            assert daemon.slot_relay._warm[0] == off[0]
+            await settle()
+            assert any(off[0] in url for url in twitch.playlist_fetches)
+
+    async def test_a_promotion_adopts_the_warm_url_and_wakes_the_slot(
+        self, make_daemon, twitch, config_path
+    ):
+        self._write(config_path)
+        twitch.go_live("e")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            warm_channel, warm_url = daemon.slot_relay._warm
+            # the next refresh mints a new URL for it; the warm one is kept
+            await loops.refresh()
+            assert daemon.slot_relay.warm_url(warm_channel) == warm_url
+            woken = []
+            daemon.slot_relay.low_latency.wake = woken.append
+            with structlog.testing.capture_logs() as logs:
+                daemon._source_dead(1, store_channels(daemon)[1], "stalled", 5.0)
+                await settle()
+        assert store_channels(daemon)[1] == warm_channel
+        assert daemon.slot_store.get(1).url == warm_url
+        assert woken == [1]
+        [line] = [e for e in logs if e["event"] == "slot source dead, successor promoted"]
+        assert line["warm_age"] is not None
 
 
 class TestCategoryPicks:

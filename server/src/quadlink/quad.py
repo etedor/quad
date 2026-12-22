@@ -132,6 +132,25 @@ def compose(
     return new
 
 
+def successor(
+    pool: list[PrioritizedStream], state: QuadState, overrides: Overrides, config: Config
+) -> PrioritizedStream | None:
+    """The off-screen candidate a free tile would take next, scored against the wall."""
+    on_screen = state.positions
+    candidate_map = {
+        s.stream.channel: s for s in reversed(pool) if _eligible(s.stream.channel, overrides)
+    }
+    present = [candidate_map[c] for c in on_screen if c in candidate_map]
+    waiting = [
+        s
+        for s in candidate_map.values()
+        if s.stream.channel not in on_screen and s.stream.channel not in overrides.pins
+    ]
+    adjusted = _apply_adjustments(config, waiting, set(), present, set())
+    adjusted.sort(key=lambda s: (s.priority, s.tiebreaker), reverse=True)
+    return adjusted[0] if adjusted else None
+
+
 def _eligible(channel: str, overrides: Overrides) -> bool:
     if channel in overrides.replaced:
         return False

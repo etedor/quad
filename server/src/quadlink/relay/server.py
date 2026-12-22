@@ -8,6 +8,7 @@ when ffmpeg is present); without one, segments stay absolute Twitch CDN URLs.
 """
 
 import asyncio
+import re
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -34,6 +35,11 @@ from quadlink.relay.segments import SegmentProxy
 from quadlink.relay.store import SlotEntry, SlotStore
 
 logger = structlog.get_logger()
+
+# seconds a warm successor's playlist may be old and still stand in for the first
+# fetch at its promotion: a target duration and a margin
+WARM_FRESH = 3.0
+_TARGET_DURATION = re.compile(r"^#EXT-X-TARGETDURATION:(\d+)", re.M)
 
 NO_CACHE_HEADERS = {
     "Cache-Control": "no-cache, no-store, must-revalidate",
@@ -116,6 +122,11 @@ class SlotRelay:
         # (slot, channel, why, seconds stalled): called when an LL slot's source dies
         self.on_dead: Callable[[int, str, str, float], None] | None = None
         self._cache: dict[str, tuple[float, str]] = {}
+        # the top successor, kept warm: (identity, URL), its last playlist with the
+        # time it came, and the task that polls it
+        self._warm: tuple[str, str] | None = None
+        self._warm_text: tuple[float, str] | None = None
+        self._warm_task: asyncio.Task[None] | None = None
         # slot -> URL last folded into its window, which the fMP4 init must match
         self._source_urls: dict[int, str] = {}
         self._filler = {name: (_FILLER_DIR / name).read_bytes() for name in _FILLER_TYPES}
@@ -316,7 +327,7 @@ class SlotRelay:
         entry = self.store.get(slot)
         if entry is None:
             return None
-        text = await self._fetch_source(slot, entry.url, fresh)
+        text = self._take_warm(entry) or await self._fetch_source(slot, entry.url, fresh)
         if has_live_segment(text):
             # the LL engine may be the only reader: without this, every later ad
             # break would fall back to the outgoing channel
@@ -518,8 +529,63 @@ class SlotRelay:
         router.add_get("/streams/{slot}/seg/{name}", self.handle_segment)
         router.add_get("/streams/{slot}/init/{gen}", self.handle_init)
 
+    def warm(self, identity: str | None, url: str | None) -> None:
+        """Keep the top successor's playlist fresh, about once per target duration.
+
+        Playlist only: no segment, no ffmpeg. A successor that stays the same keeps
+        its URL, and so its Twitch session, whose preroll then plays off screen.
+        None stops warming.
+        """
+        if identity is None or not url:
+            self._warm = self._warm_text = None
+            if self._warm_task is not None:
+                self._warm_task.cancel()
+                self._warm_task = None
+            return
+        if self._warm is not None and self._warm[0] == identity:
+            return
+        self._warm, self._warm_text = (identity, url), None
+        if self._warm_task is None or self._warm_task.done():
+            self._warm_task = asyncio.get_running_loop().create_task(self._warm_loop())
+
+    def warm_url(self, identity: str) -> str | None:
+        """The URL the warm successor is polled at, if identity is it."""
+        return self._warm[1] if self._warm is not None and self._warm[0] == identity else None
+
+    def warm_age(self, identity: str) -> float | None:
+        """Seconds since the warm successor's playlist came, if identity is it."""
+        if self.warm_url(identity) is None or self._warm_text is None:
+            return None
+        return self._time() - self._warm_text[0]
+
+    async def _warm_loop(self) -> None:
+        fetch = self._fetch or self._default_fetch
+        while self._warm is not None:
+            warm = self._warm
+            interval = 2.0
+            try:
+                text = absolutize(await fetch(warm[1]), warm[1])
+                if self._warm == warm:
+                    self._warm_text = (self._time(), text)
+                if m := _TARGET_DURATION.search(text):
+                    interval = max(1.0, float(m[1]))
+            except Exception as e:
+                logger.debug("relay warm fetch failed", channel=warm[0], error=str(e))
+            await asyncio.sleep(interval)
+
+    def _take_warm(self, entry: SlotEntry) -> str | None:
+        """The warm successor's playlist, once, when the slot now plays it."""
+        if self._warm != (entry.identity, entry.url) or self._warm_text is None:
+            return None
+        at, text = self._warm_text
+        if self._time() - at > WARM_FRESH:
+            return None
+        self._warm_text = None
+        return text
+
     async def aclose(self) -> None:
         """Close the segment proxy and the internal httpx client, if created."""
+        self.warm(None, None)
         tasks = [*self._waits.values(), *self._polls.values()]
         for task in tasks:
             task.cancel()
