@@ -1123,8 +1123,10 @@ class _Slot:
         A running stream can only come closer to live by losing media, and whole
         segments go only with a segment's surplus, which a cushion near its target
         never has. A segment may end early only before a keyframe: the next one
-        opens on its own after a discontinuity, as at a splice, and a player
-        blocked on a dropped part is answered by it (see has).
+        opens on its own after a discontinuity, as at a splice.
+
+        The next part stays: the playlist names it as the preload hint, and every
+        player is blocked on it. Dropped, it would answer them all with a 404.
         """
         if not self._line_bound:
             # catch-up is refilling what a stall took from the player: that is no surplus
@@ -1136,11 +1138,13 @@ class _Slot:
         if released == 0:
             # an untouched segment goes whole, by _shed
             return
-        tail = seg.parts[released:]
+        tail = seg.parts[released + 1 :]
+        if not tail:
+            return
         media = sum(min(p.duration, PART_TARGET) for p in tail)
         if self.cushion(now) - media < self.cushion_target:
             return
-        del seg.parts[released:]
+        del seg.parts[released + 1 :]
         after = self.segs[self.segs.index(seg) + 1 :]
         if not seg.complete:
             # the source segment goes on: skip its parts until the next one opens

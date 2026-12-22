@@ -1450,18 +1450,19 @@ class TestTailShed:
         with structlog.testing.capture_logs() as logs:
             state._shed_tail(0.5)
         first, second = state.segs
-        assert len(first.parts) == 1 and first.complete
-        # the next segment opens after a discontinuity, 1.5 s sooner
+        # the hinted part, the next one, stays: players are blocked on it
+        assert [p.release for p in first.parts] == [0.0, 1.0] and first.complete
+        # the next segment opens after a discontinuity, 1.0 s sooner
         assert second.disc and second.dseq == 1
-        assert [p.release for p in second.parts] == [1.0, 1.5, 2.0, 2.5]
-        assert second.wall == pytest.approx(1004.0 - 1.5)
+        assert [p.release for p in second.parts] == [1.5, 2.0, 2.5, 3.0]
+        assert second.wall == pytest.approx(1004.0 - 1.0)
         assert [e for e in logs if e["event"] == "relay ll cushion shed"][0]["partial"] is True
         await state.stop()
 
     async def test_no_drop_without_the_surplus(self, setup):
         _, _, _, ll = setup
         state = lowlat._Slot(ll, 0)
-        state.cushion_target = 3.0
+        state.cushion_target = 3.5
         state._line_bound = True
         state.segs = [_timed_seg(1, [0.0, 1.0, 1.5, 2.0]), _timed_seg(2, [2.5, 3.0, 3.5, 4.0])]
         state._shed_tail(0.5)
@@ -1486,8 +1487,18 @@ class TestTailShed:
         state.segs = [_timed_seg(1, [0.0, 1.5, 2.0, 2.5], complete=False)]
         state._shed_tail(0.5)
         (seg,) = state.segs
-        assert len(seg.parts) == 1 and seg.complete
+        assert len(seg.parts) == 2 and seg.complete
         assert state.need_independent and state.pending_disc
+        await state.stop()
+
+    async def test_only_the_hinted_part_left_sheds_nothing(self, setup):
+        _, _, _, ll = setup
+        state = lowlat._Slot(ll, 0)
+        state.cushion_target = 0.5
+        state._line_bound = True
+        state.segs = [_timed_seg(1, [0.0, 1.0]), _timed_seg(2, [1.5, 2.0, 2.5, 3.0])]
+        state._shed_tail(0.5)
+        assert [len(s.parts) for s in state.segs] == [2, 4]
         await state.stop()
 
     async def test_filler_is_never_cut(self, setup):
@@ -1527,6 +1538,42 @@ async def test_a_running_stream_comes_down_to_its_target(setup, monkeypatch):
     assert any(e["event"] == "relay ll cushion shed" and e.get("partial") for e in logs)
     assert before is not None and after is not None and after < before - 1.0, (before, after)
     assert not any(seg.filler for seg in state.segs)
+
+
+async def test_a_player_blocked_on_the_hint_gets_it_through_a_shed(setup, monkeypatch):
+    relay, add, client, ll = setup
+    monkeypatch.setattr(lowlat, "CUSHION_SETTLE", 0.2)
+    monkeypatch.setattr(lowlat, "CUSHION_STEP", 0.5)
+    source = relay.source = add("chan", count=24)
+    # finished segments first, then streamed: only shedding brings the cushion down
+    source.announce = "none"
+    await _playlist(client)
+    state = ll.slot(1)
+    state.lateness.window = 3.0
+    await asyncio.sleep(5)
+    source.announce = "hint"
+    statuses: list[int] = []
+
+    async def hinted_player() -> None:
+        # what AVPlayer does: block on the part the preload hint names
+        while True:
+            text = await _playlist(client)
+            hint = re.search(r'PRELOAD-HINT:TYPE=PART,URI="([^"]+)"', text)
+            if hint:
+                statuses.append((await client.get(hint[1])).status)
+            else:
+                await asyncio.sleep(0.2)
+
+    # past the run change the switch to hinted segments makes, which closes a segment
+    # early on its own
+    await asyncio.sleep(2)
+    with structlog.testing.capture_logs() as logs:
+        player = asyncio.create_task(hinted_player())
+        await asyncio.sleep(16)
+        player.cancel()
+    assert any(e["event"] == "relay ll cushion shed" and e.get("partial") for e in logs)
+    assert statuses and set(statuses) == {200}, statuses
+    assert state.cushion_target == CUSHION_MIN
 
 
 async def test_catch_up_keeps_what_a_stall_took(setup):
