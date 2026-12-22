@@ -556,12 +556,16 @@ class FakeRelay:
     def __init__(self, cache_ttl: float = 1.0) -> None:
         self.source: Source | None = None
         self.arrivals: list[tuple[int, str]] = []
+        self.dead: list[tuple[int, str, str]] = []
         self.cache_ttl = cache_ttl
         self._cached: tuple[float, Source, str] | None = None
         self.fresh_reads = 0
 
     def note_arrival(self, slot: int, identity: str) -> None:
         self.arrivals.append((slot, identity))
+
+    def note_dead(self, slot: int, identity: str, why: str, stalled: float) -> None:
+        self.dead.append((slot, identity, why))
 
     async def current_source(self, slot: int, fresh: bool = False) -> tuple[str, str] | None:
         if self.source is None:
@@ -1446,18 +1450,19 @@ class TestTailShed:
         with structlog.testing.capture_logs() as logs:
             state._shed_tail(0.5)
         first, second = state.segs
-        assert len(first.parts) == 1 and first.complete
-        # the next segment opens after a discontinuity, 1.5 s sooner
+        # the hinted part, the next one, stays: players are blocked on it
+        assert [p.release for p in first.parts] == [0.0, 1.0] and first.complete
+        # the next segment opens after a discontinuity, 1.0 s sooner
         assert second.disc and second.dseq == 1
-        assert [p.release for p in second.parts] == [1.0, 1.5, 2.0, 2.5]
-        assert second.wall == pytest.approx(1004.0 - 1.5)
+        assert [p.release for p in second.parts] == [1.5, 2.0, 2.5, 3.0]
+        assert second.wall == pytest.approx(1004.0 - 1.0)
         assert [e for e in logs if e["event"] == "relay ll cushion shed"][0]["partial"] is True
         await state.stop()
 
     async def test_no_drop_without_the_surplus(self, setup):
         _, _, _, ll = setup
         state = lowlat._Slot(ll, 0)
-        state.cushion_target = 3.0
+        state.cushion_target = 3.5
         state._line_bound = True
         state.segs = [_timed_seg(1, [0.0, 1.0, 1.5, 2.0]), _timed_seg(2, [2.5, 3.0, 3.5, 4.0])]
         state._shed_tail(0.5)
@@ -1482,8 +1487,18 @@ class TestTailShed:
         state.segs = [_timed_seg(1, [0.0, 1.5, 2.0, 2.5], complete=False)]
         state._shed_tail(0.5)
         (seg,) = state.segs
-        assert len(seg.parts) == 1 and seg.complete
+        assert len(seg.parts) == 2 and seg.complete
         assert state.need_independent and state.pending_disc
+        await state.stop()
+
+    async def test_only_the_hinted_part_left_sheds_nothing(self, setup):
+        _, _, _, ll = setup
+        state = lowlat._Slot(ll, 0)
+        state.cushion_target = 0.5
+        state._line_bound = True
+        state.segs = [_timed_seg(1, [0.0, 1.0]), _timed_seg(2, [1.5, 2.0, 2.5, 3.0])]
+        state._shed_tail(0.5)
+        assert [len(s.parts) for s in state.segs] == [2, 4]
         await state.stop()
 
     async def test_filler_is_never_cut(self, setup):
@@ -1523,6 +1538,42 @@ async def test_a_running_stream_comes_down_to_its_target(setup, monkeypatch):
     assert any(e["event"] == "relay ll cushion shed" and e.get("partial") for e in logs)
     assert before is not None and after is not None and after < before - 1.0, (before, after)
     assert not any(seg.filler for seg in state.segs)
+
+
+async def test_a_player_blocked_on_the_hint_gets_it_through_a_shed(setup, monkeypatch):
+    relay, add, client, ll = setup
+    monkeypatch.setattr(lowlat, "CUSHION_SETTLE", 0.2)
+    monkeypatch.setattr(lowlat, "CUSHION_STEP", 0.5)
+    source = relay.source = add("chan", count=24)
+    # finished segments first, then streamed: only shedding brings the cushion down
+    source.announce = "none"
+    await _playlist(client)
+    state = ll.slot(1)
+    state.lateness.window = 3.0
+    await asyncio.sleep(5)
+    source.announce = "hint"
+    statuses: list[int] = []
+
+    async def hinted_player() -> None:
+        # what AVPlayer does: block on the part the preload hint names
+        while True:
+            text = await _playlist(client)
+            hint = re.search(r'PRELOAD-HINT:TYPE=PART,URI="([^"]+)"', text)
+            if hint:
+                statuses.append((await client.get(hint[1])).status)
+            else:
+                await asyncio.sleep(0.2)
+
+    # past the run change the switch to hinted segments makes, which closes a segment
+    # early on its own
+    await asyncio.sleep(2)
+    with structlog.testing.capture_logs() as logs:
+        player = asyncio.create_task(hinted_player())
+        await asyncio.sleep(16)
+        player.cancel()
+    assert any(e["event"] == "relay ll cushion shed" and e.get("partial") for e in logs)
+    assert statuses and set(statuses) == {200}, statuses
+    assert state.cushion_target == CUSHION_MIN
 
 
 async def test_catch_up_keeps_what_a_stall_took(setup):
@@ -1636,3 +1687,103 @@ class TestPlayerLog:
             and e["player"].endswith(" quiet")
         ]
         assert summary["requests"][-1].split(" ")[2] == "/streams/ll/1"
+
+
+class TestDeadSource:
+    """A slot tells the daemon when its source is dead, from the video it actually cut."""
+
+    def _playing(self, last_release: float = 100.0) -> tuple[lowlat._Slot, FakeRelay]:
+        relay = FakeRelay()
+        state = lowlat._Slot(types.SimpleNamespace(relay=relay), 2)
+        state.played = "chan"
+        state.segs = [_timed_seg(1, [last_release - 1.5, last_release - 1.0, last_release - 0.5])]
+        state.segs[0].parts.append(_Part(b"", 0.5, False, release=last_release))
+        return state, relay
+
+    def test_the_limit_is_the_watchdogs(self):
+        state, _ = self._playing()
+        # PART-HOLD-BACK plus 1.5 target durations, from the source's own target
+        assert state.dead_after() == pytest.approx(PART_HOLD_BACK + 3.0)
+        state.target = 6
+        assert state.dead_after() == pytest.approx(PART_HOLD_BACK + 9.0)
+
+    def test_video_stalled_past_the_limit_is_reported_once(self):
+        state, relay = self._playing()
+        due = 100.0 + PART_TARGET
+        state._check_dead(due + state.dead_after() - 0.05)
+        assert relay.dead == []
+        with structlog.testing.capture_logs() as logs:
+            state._check_dead(due + state.dead_after() + 0.05)
+            state._check_dead(due + state.dead_after() + 5.0)
+        assert relay.dead == [(2, "chan", "stalled")]
+        [line] = [e for e in logs if e["event"] == "relay ll source dead"]
+        assert line["after"] == pytest.approx(state.dead_after(), abs=0.1)
+
+    def test_filler_does_not_count_as_video(self):
+        state, relay = self._playing()
+        filler = _timed_seg(2, [200.0])
+        filler.filler = True
+        state.segs.append(filler)
+        state._check_dead(100.5 + state.dead_after() + 0.1)
+        assert relay.dead == [(2, "chan", "stalled")]
+
+    def test_an_open_ad_break_is_never_dead(self):
+        state, relay = self._playing()
+        state._ad_channel = "chan"
+        state._check_dead(1000.0)
+        assert relay.dead == []
+
+    def test_a_splice_adds_its_own_allowance(self):
+        state, relay = self._playing()
+        state._splicing, state._splice_at = True, 100.5
+        state._check_dead(100.5 + state.dead_after() + 0.5)
+        assert relay.dead == []
+        state._check_dead(100.5 + lowlat.SPLICE_AFTER + state.dead_after() + 0.1)
+        assert relay.dead == [(2, "chan", "stalled")]
+
+    def test_an_ended_playlist_is_dead_at_once(self):
+        state, relay = self._playing()
+        state._endlist = True
+        state._check_dead(100.6)
+        assert relay.dead == [(2, "chan", "endlist")]
+
+    def test_failing_fetches_past_the_limit_are_dead(self):
+        state, relay = self._playing(last_release=1000.0)
+        state._failing, state._failing_since = True, 50.0
+        state._check_dead(50.0 + state.dead_after() - 0.1)
+        assert relay.dead == []
+        state._check_dead(50.0 + state.dead_after() + 0.1)
+        assert relay.dead == [(2, "chan", "fetch failing")]
+
+    async def test_a_listed_segment_is_not_video_until_a_part_is_cut(self, setup):
+        relay, _, _, ll = setup
+        state = lowlat._Slot(ll, 0)
+        state._take("chan", _source_listing(["a", "b"], []))
+        # tonight's omlet: listed, never played, kept on screen as "video arriving"
+        assert relay.arrivals == []
+        await state.stop()
+
+    async def test_a_source_that_stops_is_reported_and_a_hiccup_is_not(self, setup):
+        relay, add, client, ll = setup
+        source = relay.source = add("chan", count=24)
+        await _playlist(client)
+        state = ll.slot(1)
+        await asyncio.sleep(3)
+        # a hiccup well under the limit, then the held bytes go out at once
+        source.stopped_at = time.monotonic()
+        await asyncio.sleep(1.5)
+        source.stopped_at = None
+        await asyncio.sleep(3)
+        assert relay.dead == []
+        # arrivals come from cut parts
+        assert relay.arrivals[-1] == (0, "chan")
+        stopped = time.monotonic()
+        source.stopped_at = stopped
+        loop = asyncio.get_running_loop()
+        end = loop.time() + state.cushion_target + state.dead_after() + 4
+        while not relay.dead and loop.time() < end:
+            await asyncio.sleep(0.1)
+        assert relay.dead == [(0, "chan", "stalled")]
+        # the cushion plays out first, then the limit runs
+        took = time.monotonic() - stopped
+        assert state.dead_after() < took < state.cushion_target + state.dead_after() + 3

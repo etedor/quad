@@ -23,18 +23,19 @@ from unittest.mock import patch
 import httpx
 import pytest
 import structlog
+import structlog.testing
 from aiohttp.test_utils import TestClient, TestServer
 
 from quadlink import __main__ as cli
 from quadlink import logconfig
 from quadlink.api import snapshot_json
-from quadlink.daemon import Daemon, run_daemon
+from quadlink.daemon import DEAD_QUARANTINE, SUCCESSOR_STALE, Daemon, run_daemon
 from quadlink.dashboard import DashboardState, QuadStreamLogin
 from quadlink.health import HealthServer
 from quadlink.overrides import GRACE_REFRESHES, OverrideError
 from quadlink.quad import Hold, Overrides, compose
 from quadlink.stream.fetcher import LookupFailed
-from quadlink.types import ChannelState, Metadata, Quad, Stream, channel_login
+from quadlink.types import ChannelState, Metadata, PrioritizedStream, Quad, Stream, channel_login
 from quadlink.viewers import Stats
 from quadlink.webui import TOKEN_HEADER, WebUI
 from tests.test_stream.test_categories import World, listed
@@ -61,6 +62,8 @@ class Twitch:
         self.fetchers: list[FakeFetcher] = []
         # channel -> display name, when it differs from the login
         self.display: dict[str, str] = {}
+        # URLs of the relay's playlist fetches
+        self.playlist_fetches: list[str] = []
 
     def go_live(self, *channels: str, category: str = "Games", title: str = "t") -> None:
         for channel in channels:
@@ -257,6 +260,11 @@ def fakes(twitch: Twitch, quadstream: QuadStream, stats: FakeStats) -> Any:
         twitch.fetchers.append(made)
         return made
 
+    async def playlist(self: Any, url: str) -> str:
+        # the relay's own playlist fetches (the warm successor among them)
+        twitch.playlist_fetches.append(url)
+        return "#EXTM3U\n#EXT-X-TARGETDURATION:2\n"
+
     # tiebreakers fall in lookup order, so equal-priority channels rank in config order
     order = itertools.count()
     tiebreakers = SimpleNamespace(random=lambda: 1 / (2 + next(order)))
@@ -265,6 +273,7 @@ def fakes(twitch: Twitch, quadstream: QuadStream, stats: FakeStats) -> Any:
         patch("quadlink.stream.processor.random", tiebreakers),
         patch("quadlink.daemon.QuadStreamClient", quadstream.client),
         patch("quadlink.daemon.provider_for", lambda config, client: stats),
+        patch("quadlink.relay.server.SlotRelay._default_fetch", playlist),
     ):
         yield
 
@@ -1616,6 +1625,208 @@ class TestSortByScore:
                 await loops.refresh()
                 assert store_channels(daemon) == ["d", "b", "c", "a"]
         assert daemon.overrides.holds == {0: Hold("d", soft=True), 3: Hold("a", soft=True)}
+
+
+class TestDeadSource:
+    """An LL slot's dead-source report puts the best successor on that tile at once."""
+
+    def _write(self, path: Path, sort_mode: str = "stable") -> None:
+        # e is the best channel off the wall; in score mode a full composition would
+        # move it to slot 0
+        groups = {500: [{"urls": ["e"]}], 100: [{"urls": list(CHANNELS)}]}
+        path.write_text(json.dumps({"mode": "local", "priorities": groups, "sort_mode": sort_mode}))
+
+    async def test_the_successor_takes_the_dead_tile_and_nothing_else_moves(
+        self, make_daemon, twitch, config_path
+    ):
+        self._write(config_path, "score")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            before = store_channels(daemon)
+            # e joins the cached pool as a refresh would leave it, uncomposed
+            twitch.go_live("e")
+            stream = await twitch.lookup("https://twitch.tv/e")
+            assert stream is not None
+            daemon._pool = [PrioritizedStream(stream, 500, 0.5), *daemon._pool]
+            with structlog.testing.capture_logs() as logs:
+                daemon._source_dead(2, before[2], "stalled", 5.1)
+                await settle()
+            after = store_channels(daemon)
+        # a full score composition would put e in slot 0; only the dead tile changes
+        assert after == [*before[:2], "e", before[3]]
+        [line] = [e for e in logs if e["event"] == "slot source dead, successor promoted"]
+        assert (line["slot"], line["channel"], line["why"], line["promoted"]) == (
+            2,
+            before[2],
+            "stalled",
+            "e",
+        )
+        assert line["successor_rank"] == 1 and line["lookup_age"] < 5
+
+    async def test_a_dead_channel_sits_out_two_refreshes(self, make_daemon, twitch, config_path):
+        self._write(config_path)
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            dead = store_channels(daemon)[1]
+            daemon._source_dead(1, dead, "stalled", 5.0)
+            await settle()
+            for _ in range(DEAD_QUARANTINE):
+                # Twitch still calls it live
+                await loops.refresh()
+                assert dead not in {c.stream.channel for c in daemon._pool}
+            await loops.refresh()
+        assert dead in {c.stream.channel for c in daemon._pool}
+
+    async def test_a_hard_lock_on_the_dead_tile_plays_the_successor_meanwhile(
+        self, make_daemon, twitch, config_path
+    ):
+        self._write(config_path)
+        twitch.go_live("e")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            slot = next(i for i, c in enumerate(store_channels(daemon)) if c != "e")
+            dead = store_channels(daemon)[slot]
+            await daemon.lock(slot, soft=False)
+            await settle()
+            off = [c for c in CONFIGURED if c not in store_channels(daemon)][0]
+            daemon._source_dead(slot, dead, "stalled", 5.0)
+            await settle()
+            assert store_channels(daemon)[slot] == off
+            assert daemon.overrides.holds[slot].holder == dead
+            # back after the quarantine, within the hold's grace: it takes its tile back
+            for _ in range(DEAD_QUARANTINE + 1):
+                await loops.refresh()
+        assert store_channels(daemon)[slot] == dead
+        _assert_once(daemon)
+
+    async def test_a_soft_lock_on_the_dead_tile_plays_the_successor_meanwhile(
+        self, make_daemon, twitch, config_path
+    ):
+        self._write(config_path)
+        twitch.go_live("e")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            slot = next(i for i, c in enumerate(store_channels(daemon)) if c != "e")
+            dead = store_channels(daemon)[slot]
+            await daemon.lock(slot, soft=True)
+            await settle()
+            off = [c for c in CONFIGURED if c not in store_channels(daemon)][0]
+            daemon._source_dead(slot, dead, "stalled", 5.0)
+            await settle()
+            assert store_channels(daemon)[slot] == off
+            # its holder is out of the pool, so the hold waits out its grace
+            assert daemon.overrides.holds[slot] == Hold(dead, soft=True)
+        _assert_once(daemon)
+
+    async def test_locks_on_other_tiles_do_not_move(self, make_daemon, twitch, config_path):
+        self._write(config_path, "score")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            await daemon.lock(3, soft=False)
+            await settle()
+            locked = store_channels(daemon)[3]
+            twitch.go_live("e")
+            await loops.refresh()
+            target = next(i for i, c in enumerate(store_channels(daemon)) if i != 3 and c)
+            daemon._source_dead(target, store_channels(daemon)[target], "stalled", 5.0)
+            await settle()
+        assert store_channels(daemon)[3] == locked
+        _assert_once(daemon)
+
+    async def test_a_stale_successor_is_looked_up_again(self, make_daemon, twitch, config_path):
+        self._write(config_path)
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            twitch.go_live("e")
+            await loops.refresh()
+            wall = store_channels(daemon)
+            off = [c for c in CONFIGURED if c not in wall][0]
+            daemon.statuses_at = time.time() - SUCCESSOR_STALE - 1
+            before = twitch.lookups
+            daemon._source_dead(0, wall[0], "stalled", 5.0)
+            await settle()
+            assert twitch.lookups == before + 1
+        assert store_channels(daemon)[0] == off
+
+    async def test_a_stale_successor_gone_offline_gives_way_to_the_next(
+        self, make_daemon, twitch, config_path
+    ):
+        self._write(config_path)
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            twitch.go_live("e")
+            await loops.refresh()
+            wall = store_channels(daemon)
+            off = [c for c in CONFIGURED if c not in wall][0]
+            twitch.go_offline(off)
+            daemon.statuses_at = time.time() - SUCCESSOR_STALE - 1
+            daemon._source_dead(0, wall[0], "stalled", 5.0)
+            await settle()
+        # no live successor is left: the tile waits for the refresh
+        assert off not in store_channels(daemon)
+
+    async def test_a_report_for_a_channel_no_longer_on_its_tile_is_ignored(
+        self, make_daemon, twitch, config_path
+    ):
+        self._write(config_path)
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            wall = store_channels(daemon)
+            daemon._source_dead(0, "someone_else", "stalled", 5.0)
+            await settle()
+        assert store_channels(daemon) == wall and not daemon._quarantine
+
+
+class TestWarmSuccessor:
+    """The relay keeps the top successor's playlist warm; a promotion starts from it."""
+
+    def _write(self, path: Path) -> None:
+        groups = {500: [{"urls": ["e"]}], 100: [{"urls": list(CHANNELS)}]}
+        path.write_text(json.dumps({"mode": "local", "priorities": groups}))
+
+    async def test_a_refresh_warms_the_best_channel_off_the_wall(
+        self, make_daemon, twitch, config_path
+    ):
+        self._write(config_path)
+        twitch.go_live("e")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            wall = store_channels(daemon)
+            off = [c for c in CHANNELS if c not in wall]
+            assert off and daemon.slot_relay._warm is not None
+            assert daemon.slot_relay._warm[0] == off[0]
+            await settle()
+            assert any(off[0] in url for url in twitch.playlist_fetches)
+
+    async def test_a_promotion_adopts_the_warm_url_and_wakes_the_slot(
+        self, make_daemon, twitch, config_path
+    ):
+        self._write(config_path)
+        twitch.go_live("e")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            warm_channel, warm_url = daemon.slot_relay._warm
+            # the next refresh mints a new URL for it; the warm one is kept
+            await loops.refresh()
+            assert daemon.slot_relay.warm_url(warm_channel) == warm_url
+            woken = []
+            daemon.slot_relay.low_latency.wake = woken.append
+            with structlog.testing.capture_logs() as logs:
+                daemon._source_dead(1, store_channels(daemon)[1], "stalled", 5.0)
+                await settle()
+        assert store_channels(daemon)[1] == warm_channel
+        assert daemon.slot_store.get(1).url == warm_url
+        assert woken == [1]
+        [line] = [e for e in logs if e["event"] == "slot source dead, successor promoted"]
+        assert line["warm_age"] is not None
 
 
 class TestCategoryPicks:

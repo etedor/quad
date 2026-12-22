@@ -1144,3 +1144,69 @@ async def test_a_fresh_read_skips_the_playlist_cache():
     # and the fresh read is what the cache serves next
     _, again = await relay.current_source(0)
     assert calls == 2 and again == text
+
+
+class TestWarmSuccessor:
+    """The top successor's playlist is kept warm, so its promotion skips a cold GET."""
+
+    def _relay(self, clock: dict[str, float]) -> tuple[SlotRelay, list[str]]:
+        fetched: list[str] = []
+
+        async def fetch(url: str) -> str:
+            fetched.append(url)
+            return _src(10, [f"{url}/seg{n}.ts" for n in range(3)]).replace(
+                "TARGETDURATION:6", "TARGETDURATION:2"
+            )
+
+        relay = SlotRelay(SlotStore(), fetch=fetch, time_fn=lambda: clock["t"])
+        return relay, fetched
+
+    async def _warmed(self, relay: SlotRelay, fetched: list[str], url: str = "warm-url") -> None:
+        relay.warm("next", url)
+        while url not in fetched:
+            await asyncio.sleep(0.01)
+
+    async def test_the_promoted_slot_starts_from_the_warm_playlist_once(self):
+        clock = {"t": 100.0}
+        relay, fetched = self._relay(clock)
+        await self._warmed(relay, fetched)
+        relay.store.update(["warm-url", "", "", ""], ["next", "", "", ""])
+        count = len(fetched)
+        identity, text = await relay.current_source(0, fresh=True)
+        assert identity == "next" and "warm-url/seg2.ts" in text
+        # no cold GET for the promotion
+        assert len(fetched) == count
+        # later reads poll as usual
+        clock["t"] += 5
+        await relay.current_source(0, fresh=True)
+        assert len(fetched) == count + 1
+        relay.warm(None, None)
+
+    async def test_a_successor_that_stays_keeps_its_url(self):
+        clock = {"t": 100.0}
+        relay, fetched = self._relay(clock)
+        await self._warmed(relay, fetched)
+        # the next refresh mints a new URL; its session would start with a preroll
+        relay.warm("next", "new-url")
+        assert relay.warm_url("next") == "warm-url"
+        assert relay.warm_age("next") == 0.0
+        relay.warm(None, None)
+
+    async def test_a_stale_warm_playlist_is_not_used(self):
+        clock = {"t": 100.0}
+        relay, fetched = self._relay(clock)
+        await self._warmed(relay, fetched)
+        relay.store.update(["warm-url", "", "", ""], ["next", "", "", ""])
+        clock["t"] += 10
+        count = len(fetched)
+        await relay.current_source(0, fresh=True)
+        assert len(fetched) == count + 1
+        relay.warm(None, None)
+
+    async def test_no_successor_stops_warming(self):
+        clock = {"t": 100.0}
+        relay, fetched = self._relay(clock)
+        await self._warmed(relay, fetched)
+        relay.warm(None, None)
+        await asyncio.sleep(0)
+        assert relay._warm_task is None and relay.warm_url("next") is None
