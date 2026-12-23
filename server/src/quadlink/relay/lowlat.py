@@ -311,6 +311,8 @@ class _Seg:
     parts: list[_Part] = field(default_factory=list)
     filler: bool = False
     complete: bool = False
+    # closed early by a run change: the part its preload hint named will never come
+    withdrawn: bool = False
     # PROGRAM-DATE-TIME (epoch seconds): the release clock after a discontinuity,
     # else the previous segment's plus its duration
     wall: float = 0.0
@@ -981,6 +983,7 @@ class _Slot:
             run.live = False
         if self.segs and not self.segs[-1].complete:
             self.segs[-1].complete = True
+            self.segs[-1].withdrawn = True
 
     # parts
 
@@ -1628,6 +1631,11 @@ class LowLatency:
             return
         seq = int(info["seq"])
         part = int(info["k"]) if "k" in info else None
+        withdrawn = (
+            (seg := state.find(seq)) is not None and seg.withdrawn and part == len(seg.parts)
+        )
+        if withdrawn:
+            return
         where = watch.position(seq, part, edge) or ("missing" if status == 404 else None)
         if where is not None:
             players.note(
@@ -1714,6 +1722,17 @@ class LowLatency:
         await self._wait(state, seq, k)
         seg = state.find(seq)
         loop = asyncio.get_running_loop()
+        if seg is not None and seg.withdrawn and k == len(seg.parts):
+            # RFC 8216bis 6.2.6: a hint withdrawn when the planned segmentation
+            # changes is answered "Not Found", and players ignore it: no fault
+            logger.info(
+                "relay ll hinted part withdrawn",
+                slot=state.slot,
+                seq=seq,
+                part=k,
+                reason="run change",
+            )
+            return web.Response(status=404)
         if seg is None or k >= seg.released(loop.time()):
             self._miss("relay ll part missing", request, state, seq=seq, part=k)
             return web.Response(status=404)

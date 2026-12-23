@@ -1787,3 +1787,32 @@ class TestDeadSource:
         # the cushion plays out first, then the limit runs
         took = time.monotonic() - stopped
         assert state.dead_after() < took < state.cushion_target + state.dead_after() + 3
+
+
+class _StubRun:
+    live = True
+
+    async def close(self) -> None:
+        pass
+
+
+async def test_a_hint_withdrawn_by_a_run_change_is_not_found_without_a_fault(setup):
+    _, _, client, ll = setup
+    state = ll.slot(1)
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    # two parts out, the third hinted; then the run changes and the segment closes
+    state.segs = [_timed_seg(50, [now - 1.0, now - 0.5], complete=False)]
+    state.run = _StubRun()
+    await state._end_run(cut=True)
+    with structlog.testing.capture_logs() as logs:
+        resp = await client.get("/streams/ll/1/part/50.2.ts")
+    # RFC 8216bis 6.2.6: Not Found, and the player ignores it
+    assert resp.status == 404
+    events = [e["event"] for e in logs]
+    assert "relay ll hinted part withdrawn" in events
+    assert "relay ll part missing" not in events and "relay ll player off edge" not in events
+    # a part that never was is still a fault
+    with structlog.testing.capture_logs() as logs:
+        assert (await client.get("/streams/ll/1/part/50.5.ts")).status == 404
+    assert "relay ll part missing" in [e["event"] for e in logs]
