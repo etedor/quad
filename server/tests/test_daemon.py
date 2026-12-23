@@ -1829,6 +1829,144 @@ class TestWarmSuccessor:
         assert line["warm_age"] is not None
 
 
+class TestAdSwap:
+    """An ad break lends the tile to the warm successor; the channel takes it back after."""
+
+    def _write(self, path: Path, sort_mode: str = "score") -> None:
+        groups = {100: [{"urls": list(CHANNELS)}], 50: [{"urls": ["e", "f"]}]}
+        path.write_text(json.dumps({"mode": "local", "priorities": groups, "sort_mode": sort_mode}))
+
+    async def _lent(self, daemon, loops, slot: int = 1) -> tuple[list, str]:
+        await loops.refresh()
+        before = store_channels(daemon)
+        with structlog.testing.capture_logs() as logs:
+            daemon._source_dead(slot, before[slot], "ad", 0.0)
+            await settle()
+        assert any(e["event"] == "slot ad break, guest in" for e in logs)
+        return before, before[slot]
+
+    async def test_the_guest_plays_the_break_and_the_channel_takes_its_tile_back(
+        self, make_daemon, twitch, config_path
+    ):
+        self._write(config_path)
+        twitch.go_live("e")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            before, ad = await self._lent(daemon, loops)
+            url = daemon._claims[1].url
+            during = store_channels(daemon)
+            # the guest alone moves: the other tiles stay, even in score mode
+            assert during == [before[0], "e", before[2], before[3]]
+            assert daemon.slot_relay.warm_url(ad) == url
+            daemon._swap_done(1, "e", 0.4)
+            daemon._ad_over(ad)
+            await settle()
+            assert store_channels(daemon) == before
+            # the tile plays its Twitch session on, past its ads
+            assert daemon.slot_store.get(1).url == url
+            with structlog.testing.capture_logs() as logs:
+                daemon._swap_done(1, ad, 0.3)
+        [line] = [e for e in logs if e["event"] == "slot ad over, channel back"]
+        assert (line["guest"], line["filler"], line["guest_in"], line["back_in"]) == (
+            "e",
+            0.7,
+            0.4,
+            0.3,
+        )
+        assert not daemon._claims and daemon.slot_relay.warm_url(ad) is None
+
+    async def test_the_next_successor_is_warm_while_the_guest_plays(
+        self, make_daemon, twitch, config_path
+    ):
+        self._write(config_path)
+        twitch.go_live("e", "f")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await self._lent(daemon, loops)
+        warm = daemon.slot_relay._warm
+        assert warm is not None and warm[0] not in store_channels(daemon)
+
+    @pytest.mark.parametrize("soft", [False, True])
+    async def test_the_channels_lock_lasts_a_break_longer_than_its_grace(
+        self, make_daemon, twitch, config_path, soft
+    ):
+        self._write(config_path, "stable")
+        twitch.go_live("e")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            await daemon.lock(1, soft=soft)
+            await settle()
+            before, ad = await self._lent(daemon, loops)
+            for _ in range(GRACE_REFRESHES + 2):
+                await loops.refresh()
+            assert daemon.overrides.holds[1].holder == ad
+            daemon._ad_over(ad)
+            await settle()
+        assert store_channels(daemon)[1] == ad
+
+    async def test_the_channel_going_offline_in_its_break_leaves_the_guest(
+        self, make_daemon, twitch, config_path
+    ):
+        self._write(config_path)
+        twitch.go_live("e")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            _, ad = await self._lent(daemon, loops)
+            twitch.go_offline(ad)
+            with structlog.testing.capture_logs() as logs:
+                await loops.refresh()
+            assert any(
+                e["event"] == "slot ad claim lapsed, guest stays" and e["why"] == "offline"
+                for e in logs
+            )
+            wall = store_channels(daemon)
+            # the claim is gone: its channel's late "ad over" changes nothing
+            daemon._ad_over(ad)
+            await settle()
+        assert "e" in wall and ad not in wall and store_channels(daemon) == wall
+
+    async def test_without_a_successor_the_channel_keeps_its_tile(
+        self, make_daemon, twitch, config_path
+    ):
+        self._write(config_path)
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            await loops.refresh()
+            before = store_channels(daemon)
+            with structlog.testing.capture_logs() as logs:
+                daemon._source_dead(1, before[1], "ad", 0.0)
+                await settle()
+        assert store_channels(daemon) == before and not daemon._claims
+        assert any(e["event"] == "slot ad break: no guest" for e in logs)
+
+    async def test_an_ad_is_not_a_dead_source(self, make_daemon, twitch, config_path):
+        self._write(config_path)
+        twitch.go_live("e")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            _, ad = await self._lent(daemon, loops)
+            assert ad not in daemon._quarantine
+            daemon._ad_over(ad)
+            await settle()
+            await loops.refresh()
+        assert ad in {c.stream.channel for c in daemon._pool}
+
+    async def test_the_operator_on_a_lent_tile_ends_the_claim(
+        self, make_daemon, twitch, config_path
+    ):
+        self._write(config_path)
+        twitch.go_live("e")
+        daemon = make_daemon()
+        async with stepped(daemon) as loops:
+            _, ad = await self._lent(daemon, loops)
+            await daemon.lock(1, soft=False)
+            await settle()
+            daemon._ad_over(ad)
+            await settle()
+        assert store_channels(daemon)[1] == "e" and not daemon._claims
+
+
 class TestCategoryPicks:
     """A category group beside the named channels; its pick competes like any channel."""
 

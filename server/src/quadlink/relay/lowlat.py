@@ -493,9 +493,10 @@ class _Slot:
         # loop time the source fetches started failing
         self._failing_since = 0.0
         self._init: tuple[str, bytes] | None = None
-        # dead-source report: the channel reported, when, and when its splice began
+        # dead-source report: the channel reported, and when its splice began
         self._dead_reported: str | None = None
-        self._dead_at: float | None = None
+        # a swap under way: the channel leaving the tile and the loop time decided
+        self._swap: tuple[str, float] | None = None
         self._splice_at = 0.0
         self._endlist = False
         # loop time of the last "nothing released" report
@@ -634,6 +635,10 @@ class _Slot:
             if self._ad_channel is None:
                 self._ad_channel = identity
                 self._ads = {}
+                if identity == self.played and segments[-1][1] in ads:
+                    # the daemon may hand the tile to a guest for the break
+                    self._swap = (identity, asyncio.get_running_loop().time())
+                    self.ll.relay.note_dead(self.slot, identity, "ad", 0.0)
             self._ads.update(fresh)
         elif self._ad_channel is not None and segments and segments[-1][1] not in ads:
             self._end_ad_break()
@@ -998,14 +1003,16 @@ class _Slot:
                 if run.identity == self._dead_reported:
                     # it came back: a later death is reported again
                     self._dead_reported = None
-                elif self._dead_at is not None:
+                if self._swap is not None and run.identity != self._swap[0]:
+                    took = now - self._swap[1]
                     logger.info(
                         "relay ll swap took",
                         slot=self.slot,
                         channel=run.identity,
-                        seconds=round(now - self._dead_at, 2),
+                        seconds=round(took, 2),
                     )
-                    self._dead_at = None
+                    self._swap = None
+                    self.ll.relay.note_swap(self.slot, run.identity, took)
             self._adapt(now)
 
     def _note_arrivals(self, run: _Run, parts: list[Part], now: float) -> None:
@@ -1358,7 +1365,7 @@ class _Slot:
         if why is None:
             return
         self._dead_reported = channel
-        self._dead_at = now
+        self._swap = (channel, now)
         logger.info(
             "relay ll source dead",
             slot=self.slot,
@@ -1387,16 +1394,22 @@ class _Slot:
         filler = self.ll.filler_parts()
         if not filler:
             return
+        # an ad break's gap is no stall: the source's edge is on time, it lists ads
+        in_ad = self._ad_channel is not None and self._ad_channel == self.played
         if not chained:
             logger.info(
                 "relay ll filler",
                 slot=self.slot,
                 stalled=round(now - due, 2),
                 splice=self._splicing,
+                ad=in_ad,
             )
-            self._note_stall(now)
-            # the stall is lateness the window may not show: a new run follows
-            self._move_target(min(CUSHION_MAX, self.cushion_target + (now - due)), now, "filler")
+            if not in_ad:
+                self._note_stall(now)
+                # the stall is lateness the window may not show: a new run follows
+                self._move_target(
+                    min(CUSHION_MAX, self.cushion_target + (now - due)), now, "filler"
+                )
         seg = self._open(now, filler=True)
         # scheduled from due, not now: the parts owed since then go out at once and
         # give back the buffer the stall took, but no more, as the edge is then where
@@ -1545,6 +1558,12 @@ class LowLatency:
                 parts = cutter.push(self._filler) + cutter.end()
             self._filler_parts = parts
         return self._filler_parts
+
+    def mark_swap(self, slot: int, leaving: str) -> None:
+        """Time the swap the daemon just decided, until the new channel's first part."""
+        state = self._slots.get(slot)
+        if state is not None:
+            state._swap = (leaving, asyncio.get_running_loop().time())
 
     def wake(self, slot: int) -> None:
         """Have a running slot read its source now instead of at its next poll."""
