@@ -557,6 +557,7 @@ class FakeRelay:
         self.source: Source | None = None
         self.arrivals: list[tuple[int, str]] = []
         self.dead: list[tuple[int, str, str]] = []
+        self.swaps: list[tuple[int, str]] = []
         self.cache_ttl = cache_ttl
         self._cached: tuple[float, Source, str] | None = None
         self.fresh_reads = 0
@@ -566,6 +567,9 @@ class FakeRelay:
 
     def note_dead(self, slot: int, identity: str, why: str, stalled: float) -> None:
         self.dead.append((slot, identity, why))
+
+    def note_swap(self, slot: int, identity: str, seconds: float) -> None:
+        self.swaps.append((slot, identity))
 
     async def current_source(self, slot: int, fresh: bool = False) -> tuple[str, str] | None:
         if self.source is None:
@@ -1787,3 +1791,79 @@ class TestDeadSource:
         # the cushion plays out first, then the limit runs
         took = time.monotonic() - stopped
         assert state.dead_after() < took < state.cushion_target + state.dead_after() + 3
+
+
+class _StubRun:
+    live = True
+
+    async def close(self) -> None:
+        pass
+
+
+async def test_a_hint_withdrawn_by_a_run_change_is_not_found_without_a_fault(setup):
+    _, _, client, ll = setup
+    state = ll.slot(1)
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    # two parts out, the third hinted; then the run changes and the segment closes
+    state.segs = [_timed_seg(50, [now - 1.0, now - 0.5], complete=False)]
+    state.run = _StubRun()
+    await state._end_run(cut=True)
+    with structlog.testing.capture_logs() as logs:
+        resp = await client.get("/streams/ll/1/part/50.2.ts")
+    # RFC 8216bis 6.2.6: Not Found, and the player ignores it
+    assert resp.status == 404
+    events = [e["event"] for e in logs]
+    assert "relay ll hinted part withdrawn" in events
+    assert "relay ll part missing" not in events and "relay ll player off edge" not in events
+    # a part that never was is still a fault
+    with structlog.testing.capture_logs() as logs:
+        assert (await client.get("/streams/ll/1/part/50.5.ts")).status == 404
+    assert "relay ll part missing" in [e["event"] for e in logs]
+
+
+def _ad_listing_at_edge(live: list[str], ads: list[str]) -> str:
+    lines = ["#EXTM3U", "#EXT-X-TARGETDURATION:2", "#EXT-X-MEDIA-SEQUENCE:0"]
+    lines += [f"#EXTINF:2.000,live\nhttp://127.0.0.1:9/{n}.ts" for n in live]
+    lines += [f"#EXTINF:2.000,Amazon\nhttp://127.0.0.1:9/{n}.ts" for n in ads]
+    return "\n".join(lines) + "\n"
+
+
+class TestAdBreakReport:
+    async def test_a_break_on_the_playing_channel_is_reported_once(self):
+        relay = FakeRelay()
+        state = lowlat._Slot(types.SimpleNamespace(relay=relay), 1)
+        state.played = "chan"
+        state._note_ads("chan", _ad_listing_at_edge(["a"], ["ad1"]))
+        state._note_ads("chan", _ad_listing_at_edge(["a"], ["ad1", "ad2"]))
+        assert relay.dead == [(1, "chan", "ad")]
+        # a break is never dead, however long
+        state._check_dead(1e9)
+        assert relay.dead == [(1, "chan", "ad")]
+
+    async def test_old_ads_behind_live_video_are_no_break_to_report(self):
+        relay = FakeRelay()
+        state = lowlat._Slot(types.SimpleNamespace(relay=relay), 1)
+        state.played = "chan"
+        state._note_ads("chan", _source_listing(["a", "b"], [], ads=["ad1"]))
+        assert relay.dead == []
+
+    def test_an_ad_gap_sends_filler_without_stall_reflexes(self):
+        state, _ = TestFiller._stalled()
+        state.played = state._ad_channel = state.source.last_identity = "chan"
+        target = state.cushion_target
+        due = TestFiller._edge(state, 100.0)
+        for i in range(60):
+            state._fill(due + i * lowlat.GUARD_TICK)
+        assert any(s.filler for s in state.segs)
+        # no prefetch off, no cushion growth: the source's edge is on time, listing ads
+        assert state.cushion_target == target and not state._stalls
+
+    def test_the_same_gap_without_ads_is_a_stall(self):
+        state, _ = TestFiller._stalled()
+        state.played = state.source.last_identity = "chan"
+        target = state.cushion_target
+        due = TestFiller._edge(state, 100.0)
+        for i in range(60):
+            state._fill(due + i * lowlat.GUARD_TICK)
+        assert state.cushion_target > target and state._stalls

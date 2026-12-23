@@ -1210,3 +1210,28 @@ class TestWarmSuccessor:
         relay.warm(None, None)
         await asyncio.sleep(0)
         assert relay._warm_task is None and relay.warm_url("next") is None
+
+
+class TestAdWatch:
+    async def test_the_end_of_a_watched_break_is_told_once_ads_leave_the_edge(self):
+        calls = {"n": 0}
+
+        async def fetch(url: str) -> str:
+            calls["n"] += 1
+            tail = (
+                "#EXTINF:2.000,Amazon\nad.ts" if calls["n"] < 3 else "#EXTINF:2.000,live\nlive.ts"
+            )
+            return f"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:5\n{tail}\n"
+
+        relay = SlotRelay(SlotStore(), fetch=fetch)
+        over: list[str] = []
+        relay.on_ad_over = over.append
+        relay.watch("chan", "chan-url")
+        loop = asyncio.get_running_loop()
+        end = loop.time() + 5
+        while not over and loop.time() < end:
+            await asyncio.sleep(0.05)
+        assert over == ["chan"] and calls["n"] >= 3
+        assert relay.warm_url("chan") == "chan-url"
+        relay.unwatch("chan")
+        await relay.aclose()

@@ -24,10 +24,12 @@ from quadlink.relay.playlist import (
     Segment,
     SlotState,
     absolutize,
+    ad_segment_uris,
     add_filler,
     first_map_uri,
     has_live_segment,
     ingest,
+    parse_media_playlist,
     render,
     set_fmp4_as_ts,
 )
@@ -120,13 +122,22 @@ class SlotRelay:
         # set only while a client is polling the slot; an unwatched slot has none
         self._arrivals: dict[int, tuple[str, float]] = {}
         # (slot, channel, why, seconds stalled): called when an LL slot's source dies
+        # or, with why "ad", when an ad break opens on it
         self.on_dead: Callable[[int, str, str, float], None] | None = None
+        # (slot, channel, seconds): an LL slot cut its first part after a decided swap
+        self.on_swap: Callable[[int, str, float], None] | None = None
+        # (channel): ads left the edge of a watched channel's playlist
+        self.on_ad_over: Callable[[str], None] | None = None
         self._cache: dict[str, tuple[float, str]] = {}
         # the top successor, kept warm: (identity, URL), its last playlist with the
         # time it came, and the task that polls it
         self._warm: tuple[str, str] | None = None
         self._warm_text: tuple[float, str] | None = None
         self._warm_task: asyncio.Task[None] | None = None
+        # channels off their tiles for an ad break: identity -> the URL their tile
+        # played, polled like the successor until ads leave the edge
+        self._watch: dict[str, str] = {}
+        self._watch_text: dict[str, tuple[float, str]] = {}
         # slot -> URL last folded into its window, which the fMP4 init must match
         self._source_urls: dict[int, str] = {}
         self._filler = {name: (_FILLER_DIR / name).read_bytes() for name in _FILLER_TYPES}
@@ -160,6 +171,11 @@ class SlotRelay:
         """Pass an LL slot's dead-source report to the daemon, if it listens."""
         if self.on_dead is not None:
             self.on_dead(slot, identity, why, stalled)
+
+    def note_swap(self, slot: int, identity: str, seconds: float) -> None:
+        """Pass an LL slot's swap time to the daemon, if it listens."""
+        if self.on_swap is not None:
+            self.on_swap(slot, identity, seconds)
 
     def video_arrived_since(self, slot: int, identity: str, since: float) -> bool:
         """Whether new segments from this channel reached the slot after `since`.
@@ -538,53 +554,85 @@ class SlotRelay:
         """
         if identity is None or not url:
             self._warm = self._warm_text = None
-            if self._warm_task is not None:
+            if self._warm_task is not None and not self._watch:
                 self._warm_task.cancel()
                 self._warm_task = None
             return
         if self._warm is not None and self._warm[0] == identity:
             return
         self._warm, self._warm_text = (identity, url), None
+        self._start_warming()
+
+    def watch(self, identity: str, url: str) -> None:
+        """Poll a channel off its tile for an ad break, until unwatched; on_ad_over fires
+        once its newest listed segment is no ad."""
+        self._watch[identity] = url
+        self._watch_text.pop(identity, None)
+        self._start_warming()
+
+    def unwatch(self, identity: str) -> None:
+        self._watch.pop(identity, None)
+        self._watch_text.pop(identity, None)
+
+    def _start_warming(self) -> None:
         if self._warm_task is None or self._warm_task.done():
             self._warm_task = asyncio.get_running_loop().create_task(self._warm_loop())
 
     def warm_url(self, identity: str) -> str | None:
-        """The URL the warm successor is polled at, if identity is it."""
-        return self._warm[1] if self._warm is not None and self._warm[0] == identity else None
+        """The URL a warm successor or a watched channel is polled at."""
+        if self._warm is not None and self._warm[0] == identity:
+            return self._warm[1]
+        return self._watch.get(identity)
 
     def warm_age(self, identity: str) -> float | None:
-        """Seconds since the warm successor's playlist came, if identity is it."""
-        if self.warm_url(identity) is None or self._warm_text is None:
-            return None
-        return self._time() - self._warm_text[0]
+        """Seconds since the warm successor's or watched channel's playlist came."""
+        got = self._warm_text if self._warm is not None and self._warm[0] == identity else None
+        got = got or self._watch_text.get(identity)
+        return None if got is None else self._time() - got[0]
 
     async def _warm_loop(self) -> None:
         fetch = self._fetch or self._default_fetch
-        while self._warm is not None:
-            warm = self._warm
-            interval = 2.0
-            try:
-                text = absolutize(await fetch(warm[1]), warm[1])
-                if self._warm == warm:
-                    self._warm_text = (self._time(), text)
-                if m := _TARGET_DURATION.search(text):
-                    interval = max(1.0, float(m[1]))
-            except Exception as e:
-                logger.debug("relay warm fetch failed", channel=warm[0], error=str(e))
+        while self._warm is not None or self._watch:
+            # a watched break ends within a second of its last ad
+            interval = 1.0 if self._watch else 2.0
+            if (warm := self._warm) is not None:
+                try:
+                    text = absolutize(await fetch(warm[1]), warm[1])
+                    if self._warm == warm:
+                        self._warm_text = (self._time(), text)
+                    if not self._watch and (m := _TARGET_DURATION.search(text)):
+                        interval = max(1.0, float(m[1]))
+                except Exception as e:
+                    logger.debug("relay warm fetch failed", channel=warm[0], error=str(e))
+            for identity, url in list(self._watch.items()):
+                try:
+                    text = absolutize(await fetch(url), url)
+                except Exception as e:
+                    logger.debug("relay watch fetch failed", channel=identity, error=str(e))
+                    continue
+                if self._watch.get(identity) != url:
+                    continue
+                self._watch_text[identity] = (self._time(), text)
+                segments = parse_media_playlist(text)[2]
+                if segments and segments[-1][1] not in ad_segment_uris(text):
+                    if self.on_ad_over is not None:
+                        self.on_ad_over(identity)
             await asyncio.sleep(interval)
 
     def _take_warm(self, entry: SlotEntry) -> str | None:
-        """The warm successor's playlist, once, when the slot now plays it."""
-        if self._warm != (entry.identity, entry.url) or self._warm_text is None:
+        """The warm or watched playlist, once, when the slot now plays its channel."""
+        if self._warm == (entry.identity, entry.url) and self._warm_text is not None:
+            got, self._warm_text = self._warm_text, None
+        elif self._watch.get(entry.identity) == entry.url and entry.identity in self._watch_text:
+            got = self._watch_text.pop(entry.identity)
+        else:
             return None
-        at, text = self._warm_text
-        if self._time() - at > WARM_FRESH:
-            return None
-        self._warm_text = None
-        return text
+        at, text = got
+        return text if self._time() - at <= WARM_FRESH else None
 
     async def aclose(self) -> None:
         """Close the segment proxy and the internal httpx client, if created."""
+        self._watch.clear()
         self.warm(None, None)
         tasks = [*self._waits.values(), *self._polls.values()]
         for task in tasks:

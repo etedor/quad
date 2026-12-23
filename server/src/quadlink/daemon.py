@@ -6,7 +6,7 @@ import shutil
 import signal
 import time
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import httpx
@@ -43,6 +43,29 @@ DEAD_QUARANTINE = 2
 # seconds a successor's lookup may be old before a promotion looks it up again;
 # refreshes renew every lookup well within it, unless they are failing
 SUCCESSOR_STALE = 120.0
+# seconds an ad break may hold a tile for its channel; Twitch ad pods run 180 s at most
+CLAIM_MAX = 240.0
+
+
+@dataclass
+class _Claim:
+    """A tile lent to a guest while its channel shows an ad break; never saved.
+
+    Attributes:
+        url: The playlist URL the tile played the channel at; its Twitch session,
+            and its ad state, carry on there.
+        entry: The channel's pool candidate, for its return.
+        opened: Monotonic time the break opened.
+        guest_in: Seconds from the break to the guest's first part.
+    """
+
+    channel: str
+    url: str
+    entry: PrioritizedStream
+    opened: float
+    guest: str | None = None
+    guest_in: float | None = None
+    over_after: float | None = None
 
 
 class Daemon:
@@ -148,7 +171,14 @@ class Daemon:
         self._quarantine: dict[str, int] = {}
         # slot -> (channel, why, seconds stalled) of a dead source awaiting its successor
         self._dying: dict[int, tuple[str, str, float]] = {}
+        # slot -> the channel it is lent out for, during an ad break
+        self._claims: dict[int, _Claim] = {}
+        # claims whose break ended: to put back, then to time until their first part
+        self._returning: dict[int, _Claim] = {}
+        self._returned: dict[int, _Claim] = {}
         self.slot_relay.on_dead = self._source_dead
+        self.slot_relay.on_swap = self._swap_done
+        self.slot_relay.on_ad_over = self._ad_over
         # runs beside the lookups, never awaited by a refresh: the quad does not wait on it
         self._viewers_task: asyncio.Task[None] | None = None
 
@@ -345,6 +375,8 @@ class Daemon:
         if self._quarantine:
             candidates = [c for c in candidates if c.stream.channel not in self._quarantine]
             self._quarantine = {c: n - 1 for c, n in self._quarantine.items() if n > 1}
+        claimed = self._renew_claims(candidates)
+        candidates = [c for c in candidates if c.stream.channel not in claimed]
         self._refreshed_at = self.slot_relay.clock()
 
         if not candidates:
@@ -366,7 +398,9 @@ class Daemon:
         # an empty pool usually means every lookup failed (network or proxy down),
         # which must not run out the grace of every hold
         if candidates:
-            overrides, state = actions.age(overrides, state, {c.stream.channel for c in candidates})
+            # a channel off its tile for an ad break is still live: its lock keeps its grace
+            present = {c.stream.channel for c in candidates} | claimed
+            overrides, state = actions.age(overrides, state, present)
         if overrides != self.overrides or state != self.quad_state:
             ended = sorted(self.overrides.pins.keys() - overrides.pins.keys())
             if ended:
@@ -384,31 +418,134 @@ class Daemon:
         return self.interval
 
     def _source_dead(self, slot: int, channel: str, why: str, stalled: float) -> None:
-        """An LL slot's source died: put the best successor on its tile at once."""
+        """An LL slot's source died: put the best successor on its tile at once.
+
+        why "ad": the channel lends its tile to a guest for its ad break instead.
+        """
         if self.quad_state.channels[slot] != channel:
+            return
+        if why == "ad":
+            self._ad_break(slot, channel)
             return
         self._dying[slot] = (channel, why, stalled)
         self._quarantine[channel] = DEAD_QUARANTINE
         self._pool = [c for c in self._pool if c.stream.channel != channel]
         self.request_recompose()
 
+    def _ad_break(self, slot: int, channel: str) -> None:
+        if slot in self._claims:
+            # the guest's own break: it just leaves, and the tile stays lent
+            self._dying[slot] = (channel, "ad", 0.0)
+            self._pool = [c for c in self._pool if c.stream.channel != channel]
+            self.request_recompose()
+            return
+        entry = next((c for c in self._pool if c.stream.channel == channel), None)
+        playing = self.slot_store.get(slot)
+        rest = [c for c in self._pool if c.stream.channel != channel]
+        best = None
+        if self._config is not None and entry is not None:
+            best = successor(rest, self.quad_state, self.overrides, self._config)
+        if entry is None or playing is None or best is None:
+            # filler covers the break on the tile, as before, with no stall reflexes
+            logger.info("slot ad break: no guest", slot=slot, channel=channel)
+            return
+        self._claims[slot] = _Claim(channel, playing.url, entry, time.monotonic())
+        self.slot_relay.watch(channel, playing.url)
+        self._dying[slot] = (channel, "ad", 0.0)
+        self._pool = rest
+        self.request_recompose()
+
+    def _ad_over(self, channel: str) -> None:
+        """Ads left a lent-out channel's edge: give it its tile back at once."""
+        slot = next((s for s, c in self._claims.items() if c.channel == channel), None)
+        if slot is None or slot in self._returning:
+            return
+        claim = self._claims[slot]
+        claim.over_after = time.monotonic() - claim.opened
+        self._returning[slot] = claim
+        self.request_recompose()
+
+    def _swap_done(self, slot: int, channel: str, seconds: float) -> None:
+        """An LL slot cut the first part of the channel a swap put on it."""
+        claim = self._claims.get(slot)
+        if claim is not None and claim.guest == channel and claim.guest_in is None:
+            claim.guest_in = seconds
+        back = self._returned.get(slot)
+        if back is not None and back.channel == channel:
+            del self._returned[slot]
+            guest_in = back.guest_in or 0.0
+            logger.info(
+                "slot ad over, channel back",
+                slot=slot,
+                channel=channel,
+                after=round(back.over_after or 0.0, 1),
+                guest=back.guest,
+                filler=round(guest_in + seconds, 2),
+                guest_in=round(guest_in, 2),
+                back_in=round(seconds, 2),
+            )
+
+    def _renew_claims(self, candidates: list[PrioritizedStream]) -> set[str]:
+        """Keep each claim whose channel is still live and in its break; return them."""
+        live = {c.stream.channel: c for c in candidates}
+        for slot, claim in list(self._claims.items()):
+            if slot in self._returning:
+                continue
+            if claim.channel not in live:
+                self._lapse(slot, "offline")
+            elif time.monotonic() - claim.opened > CLAIM_MAX:
+                self._lapse(slot, "too long")
+            else:
+                claim.entry = replace(live[claim.channel], stream=claim.entry.stream)
+        return {c.channel for c in self._claims.values()}
+
+    def _lapse(self, slot: int, why: str) -> None:
+        """End a tile's ad claim: its guest stays."""
+        claim = self._claims.pop(slot, None)
+        self._returning.pop(slot, None)
+        if claim is None:
+            return
+        self.slot_relay.unwatch(claim.channel)
+        logger.info(
+            "slot ad claim lapsed, guest stays",
+            slot=slot,
+            channel=claim.channel,
+            why=why,
+            guest=claim.guest,
+        )
+
     def _promotion_holds(
-        self, dying: dict[int, tuple[str, str, float]], pool: list[PrioritizedStream]
+        self,
+        dying: dict[int, tuple[str, str, float]],
+        pool: list[PrioritizedStream],
+        returning: dict[int, _Claim] | None = None,
     ) -> Overrides:
         """The overrides, plus a hold on every other live tile for this composition only.
 
         A dead source's successor takes its tile alone: nothing else moves until the
         next refresh. A lock on the dead tile stays and is honoured as for any
-        absent holder; the successor plays meanwhile.
+        absent holder; the successor plays meanwhile. A channel back from its ad
+        break holds its tile hard for the step, whatever its own lock.
         """
-        if not dying:
+        returning = returning or {}
+        if not dying and not returning:
             return self.overrides
         live = {c.stream.channel for c in pool}
         holds = dict(self.overrides.holds)
         held = {h.holder for h in holds.values()} | self.overrides.replaced
         for slot, channel in enumerate(self.quad_state.channels):
-            if slot not in dying and slot not in holds and channel in live and channel not in held:
+            if (
+                slot not in dying
+                and slot not in returning
+                and slot not in holds
+                and channel in live
+                and channel not in held
+            ):
                 holds[slot] = Hold(channel)
+        for slot, claim in returning.items():
+            elsewhere = {h.holder for s, h in holds.items() if s != slot}
+            if claim.channel not in elsewhere and claim.channel not in self.overrides.replaced:
+                holds[slot] = Hold(claim.channel)
         return replace(self.overrides, holds=holds)
 
     async def _fresh_successors(
@@ -439,6 +576,16 @@ class Daemon:
                     replace(c, stream=stream) if c.stream.channel == successor else c for c in pool
                 ]
         return pool
+
+    def _log_guest(self, slot: int, channel: str, state: QuadState) -> None:
+        guest = state.channels[slot] or None
+        claim = self._claims.get(slot)
+        if claim is not None and claim.channel != channel:
+            # the guest left for its own break; the next guest takes its place
+            claim.guest, claim.guest_in = guest, None
+        elif claim is not None:
+            claim.guest = guest
+        logger.info("slot ad break, guest in", slot=slot, channel=channel, guest=guest)
 
     def _log_promotion(
         self,
@@ -497,13 +644,25 @@ class Daemon:
 
         peers = {c for c in self.quad_state.channels if c}
         dying, self._dying = self._dying, {}
+        returning = {s: c for s, c in self._returning.items() if self._claims.get(s) is c}
+        self._returning = {}
         if dying:
             pool = self._pool = await self._fresh_successors(pool, dying, config)
+        for claim in returning.values():
+            if all(c.stream.channel != claim.channel for c in pool):
+                pool = self._pool = [claim.entry, *pool]
         self.quad_state = state = compose(
-            pool, self.quad_state, self._promotion_holds(dying, pool), config
+            pool, self.quad_state, self._promotion_holds(dying, pool, returning), config
         )
         for slot, (channel, why, stalled) in dying.items():
-            self._log_promotion(slot, channel, why, stalled, state, pool, peers)
+            if why == "ad":
+                self._log_guest(slot, channel, state)
+            else:
+                self._log_promotion(slot, channel, why, stalled, state, pool, peers)
+        for slot, claim in returning.items():
+            del self._claims[slot]
+            if state.channels[slot] == claim.channel:
+                self._returned[slot] = claim
         overrides = actions.lose(self.overrides, state, {c.stream.channel for c in pool}, peers)
         if overrides != self.overrides:
             lost = sorted(self.overrides.pins.keys() - overrides.pins.keys())
@@ -528,6 +687,11 @@ class Daemon:
             self.slot_store.update(urls, list(state.channels))
             for slot in dying:
                 self.slot_relay.low_latency.wake(slot)
+            for slot, claim in returning.items():
+                self.slot_relay.unwatch(claim.channel)
+                if slot in self._returned:
+                    self.slot_relay.low_latency.mark_swap(slot, claim.guest or "")
+                    self.slot_relay.low_latency.wake(slot)
             best = successor(pool, state, self.overrides, config)
             self.slot_relay.warm(
                 best.stream.channel if best else None,
@@ -570,28 +734,41 @@ class Daemon:
             self._pool_past_rules(channel)
         # reversed: the pool is best first, and a channel's first entry is the one that counts
         priorities = {c.stream.channel: c.priority for c in reversed(self._pool)}
-        self._apply(
-            *actions.place(self.overrides, self.quad_state, channel, slot, configured, priorities)
+        result = actions.place(
+            self.overrides, self.quad_state, channel, slot, configured, priorities
         )
+        # the operator's choice for a lent tile outranks its channel's return
+        self._lapse(slot, "operator")
+        self._apply(*result)
 
     async def swap(self, a: int, b: int) -> None:
         """Move a's channel onto b and b's onto a; each holds its new tile softly."""
         # with nothing to recompose from, the moved quad_state would never reach the relay
         if self._config is None or not self._pool:
             raise OverrideError("no live channels yet: wait for a refresh that finds one")
-        self._apply(*actions.swap(self.overrides, self.quad_state, a, b))
+        result = actions.swap(self.overrides, self.quad_state, a, b)
+        self._lapse(a, "operator")
+        self._lapse(b, "operator")
+        self._apply(*result)
 
     async def unpin(self, slot: int) -> None:
         """End the tile's hold; the channel it replaced gets the tile back."""
-        self._apply(*actions.unpin(self.overrides, self.quad_state, slot))
+        result = actions.unpin(self.overrides, self.quad_state, slot)
+        self._lapse(slot, "operator")
+        self._apply(*result)
 
     async def unpin_all(self) -> None:
         """End every hold."""
-        self._apply(*actions.unpin_all(self.overrides, self.quad_state))
+        result = actions.unpin_all(self.overrides, self.quad_state)
+        for slot in list(self._claims):
+            self._lapse(slot, "operator")
+        self._apply(*result)
 
     async def lock(self, slot: int, soft: bool) -> None:
         """Make the tile's hold soft or hard; a tile with no hold gets one for its channel."""
-        self._apply(*actions.lock(self.overrides, self.quad_state, slot, soft))
+        result = actions.lock(self.overrides, self.quad_state, slot, soft)
+        self._lapse(slot, "operator")
+        self._apply(*result)
 
     def _pool_past_rules(self, channel: str) -> None:
         """Pool a rejected channel now: the next refresh would come too late for the drop.
