@@ -2,9 +2,10 @@
 
 import asyncio
 import threading
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
+import structlog.testing
 from streamlink.exceptions import NoPluginError, PluginError, StreamlinkError
 
 from quadlink.stream.fetcher import (
@@ -23,19 +24,20 @@ class TestStreamlinkFetcherInit:
         """Should initialize with default values."""
         fetcher = StreamlinkFetcher()
 
-        assert fetcher.proxy_playlist == "https://eu.luminous.dev"
+        # the config holds the default proxies; a bare fetcher looks up from Twitch
+        assert fetcher.proxy_playlist == []
         assert fetcher.low_latency is True
         assert fetcher.executor is not None
 
     def test_custom_initialization(self):
         """Should accept custom values."""
         fetcher = StreamlinkFetcher(
-            proxy_playlist="https://custom.proxy",
+            proxy_playlist=["https://custom.proxy"],
             low_latency=False,
             max_workers=5,
         )
 
-        assert fetcher.proxy_playlist == "https://custom.proxy"
+        assert fetcher.proxy_playlist == ["https://custom.proxy"]
         assert fetcher.low_latency is False
 
 
@@ -393,7 +395,8 @@ class TestFetchStreamInfoSync:
 
     def test_proxy_playlist_options(self):
         """Should set proxy playlist options when configured."""
-        fetcher = StreamlinkFetcher(proxy_playlist="https://proxy.example.com")
+        proxies = ["httpproxy://a.example:2023", "httpproxy://b.example:2023"]
+        fetcher = StreamlinkFetcher(proxy_playlist=proxies)
 
         mock_session = MagicMock()
         mock_plugin_class = MagicMock()
@@ -416,13 +419,14 @@ class TestFetchStreamInfoSync:
                 MockOptions.return_value = mock_opts
                 fetcher._fetch_stream_info_sync("https://twitch.tv/test")
 
-                # verify proxy options were set
-                calls = [str(c) for c in mock_opts.set.call_args_list]
-                assert any("proxy-playlist" in str(c) for c in calls)
+                # every proxy, in order, and no fallback to Twitch's own (ad-serving) token
+                calls = mock_opts.set.call_args_list
+                assert call("proxy-playlist", proxies) in calls
+                assert call("proxy-playlist-fallback", False) in calls
 
     def test_no_proxy_playlist_options(self):
         """Should not set proxy options when proxy_playlist is empty."""
-        fetcher = StreamlinkFetcher(proxy_playlist="")
+        fetcher = StreamlinkFetcher(proxy_playlist=[])
 
         mock_session = MagicMock()
         mock_plugin_class = MagicMock()
@@ -806,3 +810,89 @@ def test_channel_login_maps_every_spelling_to_one_key(given):
 def test_channel_login_keys_other_pages_by_url(given, expected):
     """Pages that are not a live channel keep distinct keys."""
     assert channel_login(given) == expected
+
+
+class TestPluginGuard:
+    """Without the ttvlol plugin, proxies cannot apply: no lookup may go to Twitch directly."""
+
+    def test_proxies_without_the_plugin_fail_the_lookup(self, tmp_path):
+        fetcher = StreamlinkFetcher(proxy_playlist=["httpproxy://a.example:2023"])
+        # a directory with no plugin in it: load_path finds nothing to load
+        with patch("quadlink.stream.fetcher.PLUGINS_DIR", tmp_path):
+            with pytest.raises(LookupFailed, match="did not load"):
+                fetcher._fetch_stream_info_sync("https://twitch.tv/test")
+
+    def test_no_proxies_need_no_plugin(self, tmp_path):
+        fetcher = StreamlinkFetcher(proxy_playlist=[])
+        with patch("quadlink.stream.fetcher.PLUGINS_DIR", tmp_path):
+            assert fetcher._get_session() is not None
+
+
+def _closed_port() -> int:
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class TestProxyHealth:
+    """A dead first proxy costs a probe per refresh, not a timeout per lookup."""
+
+    def test_lookups_use_the_answering_proxies_in_order(self):
+        fetcher = StreamlinkFetcher(proxy_playlist=["a", "b", "c"])
+        fetcher.down = frozenset({"a"})
+        assert fetcher.usable_proxies() == ["b", "c"]
+
+    def test_with_every_proxy_down_lookups_try_them_all(self):
+        fetcher = StreamlinkFetcher(proxy_playlist=["a", "b"])
+        fetcher.down = frozenset({"a", "b"})
+        assert fetcher.usable_proxies() == ["a", "b"]
+
+    async def test_the_probe_finds_dead_proxies_and_their_return(self):
+        from aiohttp import web
+        from aiohttp.test_utils import TestServer
+
+        site = web.Application()
+        http = TestServer(site)
+        await http.start_server()
+        tcp = await asyncio.start_server(lambda r, w: w.close(), "127.0.0.1", 0)
+        tcp_port = tcp.sockets[0].getsockname()[1]
+        up_http = str(http.make_url("")).rstrip("/")
+        down_http = f"http://127.0.0.1:{_closed_port()}"
+        up_proxy = f"httpproxy://127.0.0.1:{tcp_port}"
+        down_proxy = f"httpproxy://127.0.0.1:{_closed_port()}"
+        fetcher = StreamlinkFetcher(proxy_playlist=[down_http, up_http, down_proxy, up_proxy])
+        with structlog.testing.capture_logs() as logs:
+            await fetcher.check_proxies()
+        # any HTTP answer (here a 404) is up; a refused connection is down
+        assert fetcher.down == {down_http, down_proxy}
+        assert fetcher.usable_proxies() == [up_http, up_proxy]
+        assert sum(e["event"] == "playlist proxy down, lookups skip it" for e in logs) == 2
+        fetcher.proxy_playlist = [up_http, up_proxy]
+        with structlog.testing.capture_logs() as logs:
+            await fetcher.check_proxies()
+        assert fetcher.down == frozenset()
+        tcp.close()
+        await http.close()
+
+    def test_a_request_through_a_proxy_is_bounded(self):
+        from quadlink.stream.fetcher import REQUEST_TIMEOUT
+
+        session = StreamlinkFetcher(proxy_playlist=[])._get_session()
+        assert session.get_option("http-timeout") == REQUEST_TIMEOUT == 3.0
+
+    def test_lookups_pass_only_the_usable_proxies(self):
+        fetcher = StreamlinkFetcher(proxy_playlist=["https://dead.example", "httpproxy://b:1"])
+        fetcher.down = frozenset({"https://dead.example"})
+        mock_session = MagicMock()
+        plugin = MagicMock()
+        plugin.streams.return_value = {}
+        mock_session.resolve_url.return_value = ("twitch", MagicMock(return_value=plugin), "u")
+        with patch.object(fetcher, "_get_session", return_value=mock_session):
+            with patch("quadlink.stream.fetcher.Options") as MockOptions:
+                fetcher._fetch_stream_info_sync("https://twitch.tv/test")
+        assert (
+            call("proxy-playlist", ["httpproxy://b:1"])
+            in MockOptions.return_value.set.call_args_list
+        )

@@ -7,7 +7,9 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
+import httpx
 import structlog
 from streamlink.exceptions import NoPluginError, PluginError, StreamlinkError
 from streamlink.options import Options
@@ -22,6 +24,14 @@ logger = structlog.get_logger()
 
 # suppress Streamlink logging, we handle errors ourselves
 logging.getLogger("streamlink").setLevel(logging.CRITICAL)
+
+
+# seconds one request of a lookup may take: the plugin moves to the next proxy only
+# when a request fails, and streamlink's default (20 s) would hold every lookup on
+# a dead first proxy
+REQUEST_TIMEOUT = 3.0
+# seconds a proxy's health probe may take, once per refresh
+PROBE_TIMEOUT = 2.0
 
 
 class LookupFailed(Exception):
@@ -72,7 +82,7 @@ class StreamlinkFetcher:
 
     def __init__(
         self,
-        proxy_playlist: str = "https://eu.luminous.dev",
+        proxy_playlist: list[str] | None = None,
         low_latency: bool = True,
         max_workers: int = 3,
         timeout: float | None = None,
@@ -81,12 +91,15 @@ class StreamlinkFetcher:
         Initialize Streamlink fetcher.
 
         Args:
-            proxy_playlist: Twitch playlist proxy URL
+            proxy_playlist: Twitch playlist proxies, tried in order; None or empty
+                looks up from Twitch
             low_latency: Enable low-latency mode
             max_workers: Maximum thread pool workers for blocking Streamlink calls
             timeout: Seconds before a lookup is abandoned as unresolved (None waits forever)
         """
-        self.proxy_playlist = proxy_playlist
+        self.proxy_playlist = list(proxy_playlist or [])
+        # proxies whose last probe failed: lookups skip them while others answer
+        self.down: frozenset[str] = frozenset()
         self.low_latency = low_latency
         self.timeout = timeout
         # channel URLs whose last lookup outlived the timeout; they get a longer one
@@ -133,6 +146,23 @@ class StreamlinkFetcher:
             if not lookup.cancelled() and loop.time() - start <= self.timeout:
                 self._slow.discard(url)
 
+    def usable_proxies(self) -> list[str]:
+        """The configured proxies that answered their last probe, in order; all if none did."""
+        up = [p for p in self.proxy_playlist if p not in self.down]
+        return up or list(self.proxy_playlist)
+
+    async def check_proxies(self) -> None:
+        """Probe every proxy at once, so lookups skip the ones that do not answer."""
+        if not self.proxy_playlist:
+            return
+        answers = await asyncio.gather(*(_answers(p) for p in self.proxy_playlist))
+        down = frozenset(p for p, ok in zip(self.proxy_playlist, answers, strict=True) if not ok)
+        for proxy in down - self.down:
+            logger.warning("playlist proxy down, lookups skip it", proxy=proxy)
+        for proxy in self.down - down:
+            logger.info("playlist proxy back", proxy=proxy)
+        self.down = down
+
     def _get_session(self) -> Streamlink:
         """
         Get or create a thread-local Streamlink session.
@@ -141,10 +171,17 @@ class StreamlinkFetcher:
         """
         if not hasattr(self._thread_local, "session"):
             session = Streamlink()
+            session.set_option("http-timeout", REQUEST_TIMEOUT)
 
             # load ttvlol plugin (overrides built-in Twitch plugin)
-            if PLUGINS_DIR.is_dir():
-                session.plugins.load_path(PLUGINS_DIR)
+            loaded = PLUGINS_DIR.is_dir() and session.plugins.load_path(PLUGINS_DIR)
+            # the built-in plugin ignores the proxy options: its lookups would get
+            # Twitch's own, ad-serving token. a ttvlol rebased on a newer streamlink
+            # fails to import, and streamlink only logs that
+            if self.proxy_playlist and not loaded:
+                raise LookupFailed(
+                    "the streamlink-ttvlol plugin did not load, so no proxy can be used"
+                )
 
             self._thread_local.session = session
 
@@ -174,7 +211,7 @@ class StreamlinkFetcher:
             opts.set("low-latency", self.low_latency)
             opts.set("supported-codecs", ["h264"])
             if self.proxy_playlist:
-                opts.set("proxy-playlist", [self.proxy_playlist])
+                opts.set("proxy-playlist", self.usable_proxies())
                 opts.set("proxy-playlist-fallback", False)
 
             # Any: streamlink's Plugin.streams() carries no annotations, and the
@@ -297,3 +334,20 @@ class StreamlinkFetcher:
         except Exception as e:
             logger.warning("error extracting metadata", url=url, error=str(e))
             return None
+
+
+async def _answers(proxy: str) -> bool:
+    """Whether the proxy answers within PROBE_TIMEOUT: any HTTP response from a playlist
+    proxy, an open port from an HTTP proxy (httpproxy://host:port)."""
+    parts = urlsplit(proxy)
+    try:
+        if parts.scheme == "httpproxy":
+            host, port = parts.hostname or "", parts.port or 80
+            _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), PROBE_TIMEOUT)
+            writer.close()
+            return True
+        async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as client:
+            await client.get(proxy)
+        return True
+    except (OSError, TimeoutError, httpx.HTTPError):
+        return False

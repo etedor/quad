@@ -28,7 +28,11 @@ webhook:
 #   client_secret_file: /run/secrets/twitch-client-secret
 
 # streamlink configuration
-proxy_playlist: https://eu.luminous.dev
+# ad-blocking proxies for the Twitch lookup, tried in order (ttv-lol-pro v2);
+# with none answering, a channel counts as offline (default: these two)
+proxy_playlist:
+  - httpproxy://chromium.api.cdn-perfprod.com:2023
+  - httpproxy://firefox.api.cdn-perfprod.com:2023
 low_latency: true
 # seconds before one channel lookup counts as failed (a channel that times out
 # gets 3 times this value on its next lookup); real lookups take 0.5-2 s

@@ -126,6 +126,9 @@ class FakeFetcher:
         self.executor = FakeExecutor()
         self.timeout = timeout
 
+    async def check_proxies(self) -> None:
+        pass
+
 
 def slot_channels(quad: Quad) -> tuple[str, ...]:
     """Channel per slot of a quad of fake playlist URLs."""

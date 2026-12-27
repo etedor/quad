@@ -76,6 +76,9 @@ FILL_AFTER = 0.5
 SPLICE_AFTER = 1.0
 # seconds between two filler checks
 GUARD_TICK = 0.1
+# seconds a decided swap may take before it is reported as not done; a swap that
+# never cuts a part (Twitch out of reach) must not time a later, unrelated splice
+SWAP_TIMEOUT = 30.0
 # segments a playlist lists, and how many of the newest list their parts
 WINDOW = 10
 PARTS_FOR = 4
@@ -1086,7 +1089,10 @@ class _Slot:
             self._splicing = False
             if part.last:
                 seg.complete = True
-                self.target = max(self.target, math.ceil(seg.duration - 0.001))
+                # RFC 8216 4.3.3.1: each EXTINF rounded to the nearest integer is at most
+                # the target. a 2.017 s segment keeps a 2 s target, and with it the
+                # watchdog's and the dead-source limits
+                self.target = max(self.target, math.floor(seg.duration + 0.5))
             self._shed(now)
             self._shed_tail(now)
         return added
@@ -1328,8 +1334,20 @@ class _Slot:
         while True:
             await asyncio.sleep(GUARD_TICK)
             self._fill(loop.time())
+            self._expire_swap(loop.time())
             self._check_dead(loop.time())
             self.players.sweep(loop.time())
+
+    def _expire_swap(self, now: float) -> None:
+        if self._swap is None or now - self._swap[1] <= SWAP_TIMEOUT:
+            return
+        logger.warning(
+            "relay ll swap not done",
+            slot=self.slot,
+            leaving=self._swap[0],
+            after=round(now - self._swap[1], 1),
+        )
+        self._swap = None
 
     def dead_after(self) -> float:
         """Seconds of no new video after which the source counts as dead.

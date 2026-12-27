@@ -6,8 +6,8 @@
 
 let
   ttvlolPlugin = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/2bc4/streamlink-ttvlol/8a2ebd30dbcbd3caff3f171a1a8c84bc50bc8bd5/twitch.py";
-    hash = "sha256-YuShwEQYECXJ9MnH5LHW79r+7A8e13kEfFXVMN4eJLc=";
+    url = "https://raw.githubusercontent.com/2bc4/streamlink-ttvlol/b219e2ae55048186f7191bfd1ea56df162782ed4/twitch.py";
+    hash = "sha256-6Yx1FCqLIsbSTf3krsMgUNKnl0Rm5evqTEmdVGEcl9M=";
   };
 in
 

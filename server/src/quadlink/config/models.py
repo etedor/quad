@@ -9,6 +9,16 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = structlog.get_logger()
 
+# luminous first: it served no ad where a v2 proxy did. the ttv-lol-pro v2 proxies,
+# through which Twitch's own token and usher requests go, stand in while it is down.
+# with no fallback, a lookup that every proxy fails finds the channel offline,
+# never with ads
+DEFAULT_PROXIES = (
+    "https://eu.luminous.dev",
+    "httpproxy://chromium.api.cdn-perfprod.com:2023",
+    "httpproxy://firefox.api.cdn-perfprod.com:2023",
+)
+
 
 class Credentials(BaseModel):
     """QuadStream API credentials.
@@ -192,7 +202,8 @@ class Config(BaseSettings):
         sort_mode: How channels on screen get their slots: "score" puts the best score
             in slot 1 and so on, "stable" keeps each channel in its slot.
         webhook: Webhook notification settings.
-        proxy_playlist: Twitch playlist proxy URL for ad-free streams.
+        proxy_playlist: Twitch playlist proxies for ad-free streams, tried in order;
+            httpproxy://host:port for ttv-lol-pro v2 proxies. Empty looks up from Twitch.
         low_latency: Enable low-latency streaming mode.
         lookup_timeout: Seconds before one channel lookup counts as failed.
         relay_segments: Serve segments from the relay and convert audio to 48 kHz.
@@ -219,7 +230,7 @@ class Config(BaseSettings):
 
     webhook: Webhook = Field(default_factory=Webhook)
 
-    proxy_playlist: str = "https://eu.luminous.dev"
+    proxy_playlist: list[str] = Field(default_factory=lambda: list(DEFAULT_PROXIES))
     low_latency: bool = True
     # real lookups take 0.5-1.7 s (bench/README.md); a channel that times out
     # gets 3x this on its next lookup
