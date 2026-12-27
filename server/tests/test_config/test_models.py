@@ -371,9 +371,16 @@ class TestCategoryGroups:
             StreamGroup(categories=["Marathon"], **option)
 
 
-def test_the_default_proxies_are_the_v2_proxies_in_order():
+def test_the_default_proxies_are_luminous_then_the_v2_proxies():
     config = Config(mode="local", priorities={})
     assert config.proxy_playlist == [
+        "https://eu.luminous.dev",
         "httpproxy://chromium.api.cdn-perfprod.com:2023",
         "httpproxy://firefox.api.cdn-perfprod.com:2023",
     ]
+
+
+def test_a_single_proxy_string_does_not_load():
+    # duke's config said `proxy_playlist: https://eu.luminous.dev`; no compat shim
+    with pytest.raises(ValidationError, match="proxy_playlist"):
+        Config(mode="local", priorities={}, proxy_playlist="https://eu.luminous.dev")

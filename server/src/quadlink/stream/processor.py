@@ -194,6 +194,7 @@ class StreamProcessor:
         Returns:
             List of PrioritizedStream objects, sorted by priority (descending)
         """
+        await self.fetcher.check_proxies()
         self._lookups.clear()
         self._seen.clear()
         self._rejections.clear()

@@ -44,6 +44,7 @@ class TestProcessSingleStream:
         with patch("quadlink.stream.processor.StreamlinkFetcher") as MockFetcher:
             mock_instance = MagicMock()
             mock_instance.fetch_stream_info = AsyncMock()
+            mock_instance.check_proxies = AsyncMock()
             MockFetcher.return_value = mock_instance
             yield mock_instance
 
@@ -201,6 +202,7 @@ class TestProcessPriorityLevel:
         with patch("quadlink.stream.processor.StreamlinkFetcher") as MockFetcher:
             mock_instance = MagicMock()
             mock_instance.fetch_stream_info = AsyncMock()
+            mock_instance.check_proxies = AsyncMock()
             MockFetcher.return_value = mock_instance
             yield mock_instance
 
@@ -266,6 +268,7 @@ class TestProcessStreamGroups:
         with patch("quadlink.stream.processor.StreamlinkFetcher") as MockFetcher:
             mock_instance = MagicMock()
             mock_instance.fetch_stream_info = AsyncMock()
+            mock_instance.check_proxies = AsyncMock()
             MockFetcher.return_value = mock_instance
             yield mock_instance
 
@@ -482,6 +485,7 @@ class TestStatuses:
         with patch("quadlink.stream.processor.StreamlinkFetcher") as MockFetcher:
             mock_instance = MagicMock()
             mock_instance.fetch_stream_info = AsyncMock()
+            mock_instance.check_proxies = AsyncMock()
             MockFetcher.return_value = mock_instance
             yield mock_instance
 
@@ -662,6 +666,7 @@ class TestConcurrentLevels:
     def mock_fetcher(self):
         with patch("quadlink.stream.processor.StreamlinkFetcher") as MockFetcher:
             mock_instance = MagicMock()
+            mock_instance.check_proxies = AsyncMock()
             MockFetcher.return_value = mock_instance
             yield mock_instance
 

@@ -5,6 +5,7 @@ import threading
 from unittest.mock import MagicMock, call, patch
 
 import pytest
+import structlog.testing
 from streamlink.exceptions import NoPluginError, PluginError, StreamlinkError
 
 from quadlink.stream.fetcher import (
@@ -825,3 +826,73 @@ class TestPluginGuard:
         fetcher = StreamlinkFetcher(proxy_playlist=[])
         with patch("quadlink.stream.fetcher.PLUGINS_DIR", tmp_path):
             assert fetcher._get_session() is not None
+
+
+def _closed_port() -> int:
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class TestProxyHealth:
+    """A dead first proxy costs a probe per refresh, not a timeout per lookup."""
+
+    def test_lookups_use_the_answering_proxies_in_order(self):
+        fetcher = StreamlinkFetcher(proxy_playlist=["a", "b", "c"])
+        fetcher.down = frozenset({"a"})
+        assert fetcher.usable_proxies() == ["b", "c"]
+
+    def test_with_every_proxy_down_lookups_try_them_all(self):
+        fetcher = StreamlinkFetcher(proxy_playlist=["a", "b"])
+        fetcher.down = frozenset({"a", "b"})
+        assert fetcher.usable_proxies() == ["a", "b"]
+
+    async def test_the_probe_finds_dead_proxies_and_their_return(self):
+        from aiohttp import web
+        from aiohttp.test_utils import TestServer
+
+        site = web.Application()
+        http = TestServer(site)
+        await http.start_server()
+        tcp = await asyncio.start_server(lambda r, w: w.close(), "127.0.0.1", 0)
+        tcp_port = tcp.sockets[0].getsockname()[1]
+        up_http = str(http.make_url("")).rstrip("/")
+        down_http = f"http://127.0.0.1:{_closed_port()}"
+        up_proxy = f"httpproxy://127.0.0.1:{tcp_port}"
+        down_proxy = f"httpproxy://127.0.0.1:{_closed_port()}"
+        fetcher = StreamlinkFetcher(proxy_playlist=[down_http, up_http, down_proxy, up_proxy])
+        with structlog.testing.capture_logs() as logs:
+            await fetcher.check_proxies()
+        # any HTTP answer (here a 404) is up; a refused connection is down
+        assert fetcher.down == {down_http, down_proxy}
+        assert fetcher.usable_proxies() == [up_http, up_proxy]
+        assert sum(e["event"] == "playlist proxy down, lookups skip it" for e in logs) == 2
+        fetcher.proxy_playlist = [up_http, up_proxy]
+        with structlog.testing.capture_logs() as logs:
+            await fetcher.check_proxies()
+        assert fetcher.down == frozenset()
+        tcp.close()
+        await http.close()
+
+    def test_a_request_through_a_proxy_is_bounded(self):
+        from quadlink.stream.fetcher import REQUEST_TIMEOUT
+
+        session = StreamlinkFetcher(proxy_playlist=[])._get_session()
+        assert session.get_option("http-timeout") == REQUEST_TIMEOUT == 3.0
+
+    def test_lookups_pass_only_the_usable_proxies(self):
+        fetcher = StreamlinkFetcher(proxy_playlist=["https://dead.example", "httpproxy://b:1"])
+        fetcher.down = frozenset({"https://dead.example"})
+        mock_session = MagicMock()
+        plugin = MagicMock()
+        plugin.streams.return_value = {}
+        mock_session.resolve_url.return_value = ("twitch", MagicMock(return_value=plugin), "u")
+        with patch.object(fetcher, "_get_session", return_value=mock_session):
+            with patch("quadlink.stream.fetcher.Options") as MockOptions:
+                fetcher._fetch_stream_info_sync("https://twitch.tv/test")
+        assert (
+            call("proxy-playlist", ["httpproxy://b:1"])
+            in MockOptions.return_value.set.call_args_list
+        )

@@ -9,10 +9,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = structlog.get_logger()
 
-# ttv-lol-pro v2 proxies: Twitch's own token and usher requests go through them.
+# luminous first: it served no ad where a v2 proxy did. the ttv-lol-pro v2 proxies,
+# through which Twitch's own token and usher requests go, stand in while it is down.
 # with no fallback, a lookup that every proxy fails finds the channel offline,
 # never with ads
 DEFAULT_PROXIES = (
+    "https://eu.luminous.dev",
     "httpproxy://chromium.api.cdn-perfprod.com:2023",
     "httpproxy://firefox.api.cdn-perfprod.com:2023",
 )

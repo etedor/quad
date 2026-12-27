@@ -62,6 +62,7 @@ def make(
     processor = StreamProcessor(config, lookup_timeout=5.0, directory=world)  # type: ignore[arg-type]
     processor.fetcher = MagicMock()
     processor.fetcher.fetch_stream_info = AsyncMock(side_effect=world.fetch)
+    processor.fetcher.check_proxies = AsyncMock()
     return processor
 
 
