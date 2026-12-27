@@ -1877,3 +1877,16 @@ def test_the_target_duration_is_the_longest_segment_rounded_to_nearest(durations
     for k, duration in enumerate(durations):
         state._add([Part(0, b"", duration, k == 0, k == len(durations) - 1)], 100.0)
     assert state.target == target
+
+
+def test_a_swap_that_never_cuts_a_part_is_reported_and_forgotten():
+    state = _slot()
+    state._swap = ("old", 100.0)
+    state._expire_swap(100.0 + lowlat.SWAP_TIMEOUT - 0.1)
+    assert state._swap is not None
+    with structlog.testing.capture_logs() as logs:
+        state._expire_swap(100.0 + lowlat.SWAP_TIMEOUT + 0.1)
+    # Twitch was out of reach: the next, unrelated splice must not be timed from here
+    assert state._swap is None
+    [line] = [e for e in logs if e["event"] == "relay ll swap not done"]
+    assert line["leaving"] == "old" and line["log_level"] == "warning"
