@@ -62,7 +62,7 @@ The QuadStream app (machina) plays each tile with AVPlayer and never skips ahead
 ### streamlink-ttvlol plugin
 
 Source: https://github.com/2bc4/streamlink-ttvlol (BSD-2-Clause)
-Current: `8a2ebd30dbcbd3caff3f171a1a8c84bc50bc8bd5`
+Current: `b219e2ae55048186f7191bfd1ea56df162782ed4`
 
 Twitch plugin with ad-blocking proxy support. Fetched at build time via nix `fetchurl`.
 
