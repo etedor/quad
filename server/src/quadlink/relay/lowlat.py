@@ -1086,7 +1086,10 @@ class _Slot:
             self._splicing = False
             if part.last:
                 seg.complete = True
-                self.target = max(self.target, math.ceil(seg.duration - 0.001))
+                # RFC 8216 4.3.3.1: each EXTINF rounded to the nearest integer is at most
+                # the target. a 2.017 s segment keeps a 2 s target, and with it the
+                # watchdog's and the dead-source limits
+                self.target = max(self.target, math.floor(seg.duration + 0.5))
             self._shed(now)
             self._shed_tail(now)
         return added

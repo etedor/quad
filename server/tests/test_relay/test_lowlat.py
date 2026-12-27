@@ -1867,3 +1867,13 @@ class TestAdBreakReport:
         for i in range(60):
             state._fill(due + i * lowlat.GUARD_TICK)
         assert state.cushion_target > target and state._stalls
+
+
+@pytest.mark.parametrize("durations, target", [([0.5, 0.5, 0.5, 0.517], 2), ([0.5] * 5, 3)])
+def test_the_target_duration_is_the_longest_segment_rounded_to_nearest(durations, target):
+    # RFC 8216 4.3.3.1: a 2.017 s segment is a 2 s target, not 3
+    state = _slot()
+    state.cushion_target = 10.0
+    for k, duration in enumerate(durations):
+        state._add([Part(0, b"", duration, k == 0, k == len(durations) - 1)], 100.0)
+    assert state.target == target
